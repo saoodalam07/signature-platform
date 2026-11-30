@@ -11,6 +11,46 @@ Client ──► FastAPI (api) ──► Queue (Valkey / AWS SQS) ──► Infe
                                                          (RF-DETR Large)   (promote if better)
 ```
 
+## Architecture
+
+```mermaid
+flowchart LR
+  U[User / Browser UI<br/>Swagger /docs] -->|HTTPS| C[Caddy<br/>auto TLS]
+  C --> A[FastAPI<br/>API + Web UI]
+  A -->|upload| S3[(Amazon S3<br/>uploads)]
+  A -->|job message| Q{{Amazon SQS<br/>inference queue}}
+  Q --> W[Celery worker<br/>RF-DETR Large + DINOv2]
+  W -->|result| V[(Valkey<br/>results)]
+  A -->|poll /v1/jobs| V
+  W -. loads models:/...@production<br/>hot-reload every 60 s .-> M[(MLflow registry)]
+
+  HF[Hugging Face dataset repo<br/>private] -->|webhook, 180 s debounce| A
+  A -->|training message| TQ{{SQS training queue}}
+  TQ --> T[GPU trainer<br/>RTX laptop]
+  T -->|metrics, artifacts| M
+  T -->|promote only if test mAP50 >= production| M
+
+  A -. traces .-> L[Logfire]
+  W -. traces .-> L
+```
+
+**Flow in one line:** the client sends a file, the API stores it and queues a job, a worker runs
+detection and similarity, and the client polls for the result. When a new dataset is pushed to
+Hugging Face, a webhook starts retraining on the GPU machine; the new model goes live only if it
+beats the current one.
+
+**Runs on AWS:** one EC2 instance (Docker Compose: API, worker, Valkey, MLflow, Caddy), S3, SQS (Sydney).
+Full AWS-style diagram: `docs/architecture.html`.
+
+## Web UI, monitoring, load test
+
+- **Signature Finder UI** at `/` : upload a document, see detected signatures with confidence,
+  **Verify / Compare** with upload or **ink pad**.
+- **Logfire** traces for API requests and worker steps (enabled when `LOGFIRE_TOKEN` is set).
+- **Stress test** (`training/stress_test.py`, one CPU worker): about 27 jobs/min, 0 errors over
+  48 jobs; cold start about 8 s, warm about 1-1.5 s per job.
+- **Model quality:** RF-DETR Large at 704 px, 97.1% mAP50 on the test set.
+
 ## What is in here
 
 | Requirement | Where |
