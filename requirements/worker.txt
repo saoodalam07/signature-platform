@@ -7,3 +7,4 @@ pypdfium2>=4.30         # PDF rendering, Apache-2.0/BSD-3 (PyMuPDF is AGPL: not 
 pillow>=10
 numpy
 mlflow-skinny>=2.16
+logfire[fastapi,celery]>=3.0   # monitoring, MIT; only active with LOGFIRE_TOKEN

@@ -12,18 +12,31 @@ Endpoints
   GET  /v1/models                 what is in production now
   GET  /health
 """
+import asyncio
+import base64
 import hmac
+import io
 import logging
+import time
 
+from celery.exceptions import TimeoutError as CeleryTimeout
 from celery.result import AsyncResult
+from pathlib import Path
+
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 
 from ..config import settings
 from ..queue import celery_app
+from ..ml.imaging import load_pages
+from ..observability import logfire, setup as setup_monitoring
 from ..storage import get_storage
 
 log = logging.getLogger("api")
 app = FastAPI(title="Signature Platform API", version="1.0.0")
+if setup_monitoring("signature-api"):
+    logfire.instrument_fastapi(app, excluded_urls="/health")   # every request: route, status, duration
+    logfire.instrument_celery()                                 # links the API request to the queued job
 
 ALLOWED = {b"%PDF": ".pdf", b"\x89PNG": ".png", b"\xff\xd8\xff": ".jpg"}
 
@@ -123,6 +136,87 @@ def deployed_models():
         v, tags = production_version(name)
         out[kind] = {"model": name, "version": v, **tags}
     return out
+
+
+# ---- Web UI ("Signature Finder"): the original page, now served by this API ------------------------
+# Its two calls (/api/health, /api/detect) are adapters over the same queue + worker + model that
+# /v1/* uses. The extra "Verify / Compare" window of the page calls /v1/verify and /v1/similarity.
+UI_DIR = Path(__file__).with_name("static")
+UI_MIN_CONF = 0.10          # the page's threshold slider filters above this
+UI_MAX_SIDE = 2000          # page image sent back to the browser
+_health_cache = {"t": 0.0, "v": None}
+
+
+@app.get("/", include_in_schema=False)
+def web_ui():
+    return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/health", include_in_schema=False)
+def ui_health():
+    now = time.time()
+    if _health_cache["v"] and now - _health_cache["t"] < 30:
+        return _health_cache["v"]
+    out = {"ready": True, "device": "CPU", "gpu": None, "model": "RF-DETR Large (Apache-2.0)", "run": "signature-detector",
+           "imgsz": 704, "resize": "resized by the model", "min_conf": UI_MIN_CONF, "error": None}
+    if settings.model_backend != "dummy":
+        try:
+            from ..ml.registry import production_version
+            v, tags = production_version(settings.detector_model_name)
+            out["run"] = f"{settings.detector_model_name} v{v}"
+            out["imgsz"] = int(tags.get("resolution") or 704)
+        except Exception as e:
+            out.update(ready=False, error=f"Model registry not reachable: {e}")
+    _health_cache.update(t=now, v=out)
+    return out
+
+
+@app.post("/api/detect", include_in_schema=False)
+async def ui_detect(request: Request, filename: str = "document"):
+    t0 = time.perf_counter()
+    if int(request.headers.get("content-length") or 0) > settings.max_bytes:
+        raise HTTPException(413, f"File is larger than {settings.max_bytes // 2**20} MB.")
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > settings.max_bytes:
+            raise HTTPException(413, f"File is larger than {settings.max_bytes // 2**20} MB.")
+    data = bytes(data)
+    if not data:
+        raise HTTPException(400, "No file received.")
+    suffix = next((ext for magic, ext in ALLOWED.items() if data.startswith(magic)), None)
+    if suffix is None:
+        raise HTTPException(415, "Unsupported file. Use JPG, PNG or PDF.")
+    loop = asyncio.get_running_loop()
+    key = await loop.run_in_executor(None, get_storage().put, data, suffix)
+    task = _send("worker.tasks.detect", key, UI_MIN_CONF)
+    pages_task = loop.run_in_executor(None, load_pages, data)         # render while the worker detects
+    try:
+        result = await loop.run_in_executor(None, lambda: task.get(timeout=120))
+    except CeleryTimeout:
+        raise HTTPException(504, "The worker did not answer in time. It may still be starting; try again.")
+    except Exception as e:
+        raise HTTPException(502, f"The worker failed: {e}")
+    t1 = time.perf_counter()
+    pages = await pages_task
+    out_pages = []
+    for page, rp in zip(pages, result["pages"]):
+        s = min(1.0, UI_MAX_SIDE / max(page.size))
+        img = page.resize((int(page.width * s), int(page.height * s))) if s < 1 else page
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=88)
+        out_pages.append({"width": img.width, "height": img.height,
+                          "image": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(),
+                          "detections": [{"box": [round(v * s, 1) for v in d["box"]], "confidence": d["confidence"]}
+                                         for d in rp["detections"]]})
+    t2 = time.perf_counter()
+    infer = float(result.get("ms", 0))
+    total = (t2 - t0) * 1000
+    return JSONResponse({"filename": Path(filename).name[:120], "ms": int(total),
+                         "timings": {"decode": round((t1 - t0) * 1000 - infer, 1) if (t1 - t0) * 1000 > infer else 0.0,
+                                     "inference": round(infer, 1), "postprocess": round((t2 - t1) * 1000, 1)},
+                         "truncated": False, "min_conf": UI_MIN_CONF, "pages": out_pages},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health")

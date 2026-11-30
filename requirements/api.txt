@@ -5,3 +5,6 @@ python-multipart>=0.0.9
 celery[redis,sqs]>=5.4
 boto3>=1.34
 mlflow-skinny>=2.16
+logfire[fastapi,celery]>=3.0   # monitoring, MIT; only active with LOGFIRE_TOKEN
+pillow
+pypdfium2>=4.30        # renders the page image for the web UI (Apache-2.0 / BSD-3)

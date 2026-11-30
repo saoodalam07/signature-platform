@@ -28,7 +28,7 @@ celery_app.conf.task_store_eager_result = True
 sent = []
 
 
-def eager_send(name, *args):
+def eager_send(name, *args, **opts):
     sent.append(name)
     if name.startswith("sigplatform.trainer"):
         class R: id = "train-job-1"
@@ -36,7 +36,7 @@ def eager_send(name, *args):
     return celery_app.tasks[name].apply(args=list(args))
 
 
-api._send = lambda name, *a, **opts: eager_send(f"sigplatform.{name}", *a)
+api._send = lambda name, *a, **opts: eager_send(f"sigplatform.{name}", *a, **opts)
 client = TestClient(api.app)
 
 
@@ -95,3 +95,15 @@ def test_webhook_auth_and_trigger():
     other = dict(body, repo={"type": "model", "name": "x"})
     assert client.post("/webhooks/huggingface", json=other,
                        headers={"X-Webhook-Secret": "test-secret"}).json()["status"] == "ignored"
+
+
+def test_web_ui_adapter():
+    assert "Signature Finder" in client.get("/").text and "Verify / Compare" in client.get("/").text
+    h = client.get("/api/health").json()
+    assert h["ready"] and h["min_conf"] == 0.10
+    r = client.post("/api/detect?filename=a.png", content=png(), headers={"Content-Type": "application/octet-stream"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["filename"] == "a.png" and d["pages"][0]["image"].startswith("data:image/jpeg")
+    assert set(d["timings"]) == {"decode", "inference", "postprocess"}
+    assert client.post("/api/detect", content=b"not an image").status_code == 415

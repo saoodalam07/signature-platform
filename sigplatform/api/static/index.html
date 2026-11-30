@@ -1,0 +1,1119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signature Finder</title>
+<style>
+  :root {
+    --bg: #0B1424;
+    --bg-hi: #18294A;
+    --glass: rgba(20, 33, 56, .72);
+    --glass-2: rgba(27, 43, 70, .78);
+    --edge: rgba(150, 175, 230, .16);
+    --edge-hi: rgba(150, 175, 230, .32);
+    --line: #26385A;
+    --text: #EEF2FA;
+    --muted: #97A6C0;
+    --faint: #5E7090;
+    --det: #F2B544;
+    --det-soft: rgba(242, 181, 68, .16);
+    --ui: #8EA8FF;
+    --ui-deep: #5B79F0;
+    --ok: #4FD18B;
+    --bad: #FF7A6B;
+    --hud: 392px;
+    --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+    --code: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+    --metric: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; }
+  button { font: inherit; color: inherit; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  :focus-visible { outline: 2px solid var(--ui); outline-offset: 2px; }
+  .num { font-variant-numeric: tabular-nums; }
+  kbd { font: 600 11px var(--font); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--edge-hi); color: var(--muted); }
+
+  /* ---------- world: same horizon grid + glow as the intro ---------- */
+  .world { position: fixed; inset: 0; z-index: 0; pointer-events: none;
+           background: radial-gradient(ellipse 60% 55% at 42% 48%, var(--bg-hi) 0%, #0F1A2C 55%, #08101D 100%); }
+  .world::before { content: ""; position: absolute; inset: -50%;
+           background-image: linear-gradient(rgba(124,156,255,.06) 1px, transparent 1px), linear-gradient(90deg, rgba(124,156,255,.06) 1px, transparent 1px);
+           background-size: 44px 44px; transform: perspective(800px) rotateX(60deg) translateY(18%); transform-origin: 50% 60%;
+           mask-image: radial-gradient(ellipse at center, black 18%, transparent 62%); }
+  .world::after { content: ""; position: absolute; left: 42%; top: 48%; width: 60vmin; height: 60vmin; transform: translate(-50%, -50%);
+           background: radial-gradient(circle, rgba(91, 121, 240, .22), transparent 65%); filter: blur(20px); }
+
+  .glass { background: var(--glass); border: 1px solid var(--edge); backdrop-filter: blur(18px) saturate(140%);
+           -webkit-backdrop-filter: blur(18px) saturate(140%); box-shadow: 0 20px 60px rgba(2, 6, 14, .5), inset 0 1px 0 rgba(255,255,255,.04); }
+
+  /* ---------- top ---------- */
+  .top { position: fixed; z-index: 20; left: 0; right: 0; top: 0; height: 64px; display: flex; align-items: center; gap: 16px; padding: 0 20px; }
+  .logo { display: flex; align-items: center; gap: 10px; font: 650 16px var(--display); letter-spacing: -.01em; white-space: nowrap; }
+  .modelpill { display: flex; align-items: center; height: 34px; border-radius: 17px; padding: 0 6px 0 12px; gap: 2px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .modelpill .seg { padding: 0 10px; border-left: 1px solid var(--edge); }
+  .modelpill .seg:first-child { border-left: 0; padding-left: 0; display: flex; align-items: center; gap: 7px; }
+  .modelpill b { color: var(--text); font-weight: 600; }
+  .led { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .ready .led { background: var(--ok); box-shadow: 0 0 0 3px rgba(79,209,139,.18), 0 0 10px rgba(79,209,139,.7); }
+  .err { color: var(--bad); }
+  .err .led { background: var(--bad); }
+  .top .spacer { flex: 1; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; border-radius: 10px;
+         border: 1px solid var(--edge-hi); background: var(--glass-2); cursor: pointer; font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+  .btn:hover { border-color: var(--ui); }
+  .btn.primary { background: linear-gradient(180deg, #A3B8FF, #7C97FA); border-color: transparent; color: #0A1430;
+                 box-shadow: 0 6px 24px rgba(124, 151, 250, .45), inset 0 1px 0 rgba(255,255,255,.5); }
+  .btn.primary:hover { filter: brightness(1.06); }
+  .btn.primary kbd { border-color: rgba(10,20,48,.25); color: #0A1430; }
+  .btn[disabled] { opacity: .4; cursor: not-allowed; }
+  .iconbtn { width: 36px; padding: 0; }
+
+  /* ---------- stage ---------- */
+  .stage { position: fixed; z-index: 1; inset: 64px calc(var(--hud) + 36px) 92px 96px; }
+  .canvas { position: absolute; inset: 0; overflow: hidden; cursor: grab; border-radius: 18px; }
+  .canvas.dragging { cursor: grabbing; }
+  .stagewrap { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; z-index: 1; }
+  .stagewrap[hidden] { display: none; }
+  .stagewrap img { display: block; user-select: none; -webkit-user-drag: none; border-radius: 4px;
+                   box-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 40px 90px rgba(0, 0, 0, .55), 0 0 120px rgba(91, 121, 240, .18); }
+  .stagewrap svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+
+  .det { filter: drop-shadow(0 0 7px rgba(242, 181, 68, .65)); }
+  .det rect.b { fill: var(--det-soft); stroke: rgba(242, 181, 68, .55); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: 0; animation: fadein .35s ease-out forwards; }
+  .det path.br { fill: none; stroke: var(--det); stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke;
+                 stroke-dasharray: 400; stroke-dashoffset: 400; animation: draw .55s cubic-bezier(.2,.8,.2,1) forwards; }
+  .det .tag { opacity: 0; animation: fadein .3s ease-out forwards; }
+  .det .tag rect { fill: var(--det); }
+  .det .tag text { fill: #1A1405; font-family: var(--font); font-weight: 700; dominant-baseline: central; }
+  .det.weak { filter: none; }
+  .det.weak rect.b { stroke-dasharray: 6 5; opacity: .6; fill: transparent; animation: none; stroke: var(--det); }
+  .det.hot rect.b { fill: rgba(242, 181, 68, .3); }
+  .det.hot path.br { stroke-width: 4.5; }
+  .hide-labels .det .tag, .hide-boxes .det { display: none; }
+  #focusMask { fill: rgba(6, 11, 22, .7); transition: opacity .25s; opacity: 0; pointer-events: none; }
+  .focus #focusMask { opacity: 1; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  @keyframes fadein { to { opacity: 1; } }
+
+  .scanbar { position: absolute; left: -3%; right: -3%; height: 110px; top: 0; display: none; pointer-events: none;
+             background: linear-gradient(180deg, transparent, rgba(124, 156, 255, .16) 70%, rgba(170, 192, 255, .9) 98%, transparent);
+             border-bottom: 2px solid #B5C7FF; box-shadow: 0 12px 40px rgba(124, 156, 255, .55); }
+  .busy .scanbar { display: block; animation: scan 1.3s cubic-bezier(.45,0,.55,1) infinite alternate; }
+  .busy .stagewrap img { filter: saturate(.55) brightness(.82); transition: filter .3s; }
+  @keyframes scan { from { top: -110px; } to { top: calc(100% - 4px); } }
+
+  .ticker { position: absolute; z-index: 5; left: 50%; bottom: 14px; transform: translateX(-50%); display: none; align-items: center; gap: 12px;
+            padding: 9px 16px; border-radius: 22px; font-size: 13px; white-space: nowrap; }
+  .busy .ticker { display: flex; }
+  .ticker .spin { width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--ui); animation: spin .7s linear infinite; }
+  .ticker ol { list-style: none; margin: 0; padding: 0; display: flex; gap: 16px; }
+  .ticker li { color: var(--faint); display: flex; align-items: center; gap: 7px; transition: color .2s; }
+  .ticker li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .ticker li.on { color: var(--text); }
+  .ticker li.on::before { box-shadow: 0 0 8px var(--ui); background: var(--ui); }
+  .ticker li.done { color: var(--ok); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* empty state */
+  .empty { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 24px; }
+  .empty[hidden] { display: none; }
+  .finder { position: relative; width: min(560px, 92%); padding: 56px 40px 48px; text-align: center; cursor: pointer; border-radius: 22px; }
+  .finder.over { border-color: var(--ui); box-shadow: 0 0 0 4px rgba(142, 168, 255, .15), 0 20px 60px rgba(2,6,14,.5); }
+  .finder .ret { position: absolute; inset: 14px; pointer-events: none; }
+  .finder .ret path { fill: none; stroke: var(--ui); stroke-width: 2; opacity: .7; }
+  .finder svg.loop { width: 78%; height: auto; overflow: visible; }
+  #eSig, #eFl { fill: none; stroke: #DCE5FF; stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 5px rgba(140,170,255,.7)); }
+  #eBase { stroke: rgba(147, 163, 189, .35); stroke-width: 1.2; }
+  .finder h2 { margin: 18px 0 8px; font: 650 30px/1.15 var(--display); letter-spacing: -.02em; text-wrap: balance; }
+  .finder p { margin: 0 auto; color: var(--muted); max-width: 34ch; text-wrap: balance; }
+  .finder .btn { margin-top: 24px; height: 42px; padding: 0 22px; font-size: 14.5px; }
+  .finder small { display: block; margin-top: 14px; color: var(--faint); }
+
+  /* ---------- floating dock ---------- */
+  .dock { position: fixed; z-index: 15; bottom: 20px; left: calc((100vw - var(--hud) - 36px + 96px) / 2); transform: translateX(-50%);
+          display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 16px; }
+  .tool { height: 34px; min-width: 34px; padding: 0 11px; border-radius: 10px; border: 1px solid transparent; background: none;
+          color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 13px; font-weight: 600; }
+  .tool:hover { color: var(--text); background: rgba(255,255,255,.05); }
+  .tool[aria-pressed="true"] { color: var(--text); background: rgba(142, 168, 255, .16); border-color: rgba(142, 168, 255, .35); }
+  .tool[disabled] { opacity: .35; pointer-events: none; }
+  .dock .tool { flex: none; }
+  .dock .sep { flex: none; width: 1px; height: 20px; background: var(--edge-hi); margin: 0 6px; }
+  .dock .zoom { min-width: 50px; text-align: center; color: var(--text); font-size: 12.5px; font-weight: 600; }
+  .dock .pages { display: flex; gap: 2px; }
+
+  /* ---------- filmstrip ---------- */
+  .film { position: fixed; z-index: 15; left: 20px; top: 84px; bottom: 76px; width: 60px; border-radius: 16px; padding: 10px 8px;
+          display: flex; flex-direction: column; align-items: center; gap: 10px; overflow-y: auto; }
+  .film .lbl { font-size: 10.5px; color: var(--faint); text-align: center; line-height: 1.2; }
+  .thumb { position: relative; flex: none; width: 42px; height: 52px; border-radius: 6px; border: 1px solid var(--edge-hi); background: #fff center top/cover; cursor: pointer; padding: 0; }
+  .thumb[aria-current="true"] { outline: 2px solid var(--ui); outline-offset: 2px; }
+  .thumb b { position: absolute; right: -7px; top: -7px; min-width: 18px; height: 18px; border-radius: 9px; background: var(--det); color: #1A1405; font-size: 11px; display: grid; place-items: center; padding: 0 4px; }
+
+  /* ---------- HUD ---------- */
+  .hud { position: fixed; z-index: 15; right: 20px; top: 84px; bottom: 20px; width: var(--hud); border-radius: 20px;
+         display: grid; grid-template-rows: auto auto auto 1fr; overflow: hidden; }
+  .hero { padding: 22px 22px 18px; }
+  .hero .kicker { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hero .big { display: flex; align-items: baseline; gap: 12px; margin-top: 2px; }
+  .hero .big strong { font: 600 84px/.95 var(--metric); letter-spacing: -.03em; font-stretch: 87.5%;
+                      background: linear-gradient(180deg, #FFD37A, #F2B544 60%, #D9952A); -webkit-background-clip: text; background-clip: text; color: transparent;
+                      filter: drop-shadow(0 4px 18px rgba(242, 181, 68, .35)); }
+  .hero .big span { font: 600 18px var(--display); }
+  /* instrument readout */
+  .readout { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 20px; border-top: 1px solid var(--edge); }
+  .ro { padding: 14px 12px 0 0; min-width: 0; }
+  .ro + .ro { padding-left: 14px; border-left: 1px solid var(--edge); }
+  .ro .k { display: block; color: var(--muted); font-size: 11.5px; letter-spacing: .01em; }
+  .ro .v { display: block; margin-top: 4px; font: 500 30px/1 var(--metric); font-stretch: 87.5%; letter-spacing: -.01em; white-space: nowrap; }
+  .ro .v small { font: 500 13px var(--metric); color: var(--muted); margin-left: 3px; letter-spacing: 0; }
+  .ro .bar { display: block; height: 3px; border-radius: 2px; background: rgba(150, 175, 230, .12); margin-top: 12px; overflow: hidden; }
+  .ro .bar b { display: block; height: 100%; width: 0; border-radius: 2px; transition: width 1.1s cubic-bezier(.2,.8,.2,1); }
+  #bConf { background: linear-gradient(90deg, #D9952A, var(--det)); box-shadow: 0 0 10px rgba(242,181,68,.7); }
+  #bInf { background: linear-gradient(90deg, var(--ui-deep), var(--ui)); box-shadow: 0 0 10px rgba(142,168,255,.7); }
+  #bCov { background: linear-gradient(90deg, #2FA56A, var(--ok)); box-shadow: 0 0 10px rgba(79,209,139,.7); }
+
+  /* threshold analysis */
+  .threshold { padding: 16px 22px 14px; border-top: 1px solid var(--edge); }
+  .threshold .row { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; font-weight: 600; }
+  .threshold .row small { display: block; color: var(--faint); font-weight: 500; font-size: 11.5px; margin-top: 1px; }
+  .threshold output { color: var(--det); font: 600 22px var(--metric); text-shadow: 0 0 12px rgba(242,181,68,.45); }
+  .ta { position: relative; margin-top: 8px; border-radius: 12px; }
+  .ta:focus-within { box-shadow: 0 0 0 2px var(--ui); }
+  .ta svg { display: block; width: 100%; height: auto; overflow: visible; cursor: ew-resize; touch-action: none; user-select: none; }
+  .ta .grid line { stroke: rgba(150,175,230,.09); }
+  .ta .axis-t { font: 10.5px var(--metric); fill: var(--faint); }
+  .ta .axis-y { font: 10.5px var(--metric); fill: rgba(142,168,255,.7); text-anchor: end; }
+  .ta .dens-k { fill: url(#gKept); }
+  .ta .dens-r { fill: url(#hatch); }
+  .ta .dens-line { fill: none; stroke: rgba(255, 215, 140, .9); stroke-width: 1.6; filter: drop-shadow(0 0 4px rgba(242,181,68,.6)); }
+  .ta .surv { fill: none; stroke: #8EA8FF; stroke-width: 1.6; stroke-dasharray: 4 3; }
+  .ta .stable { fill: rgba(79, 209, 139, .08); }
+  .ta .stable-edge { stroke: rgba(79, 209, 139, .7); stroke-width: 1; stroke-dasharray: 3 3; }
+  .ta .stable-t { font: 600 10px var(--font); fill: rgba(79, 209, 139, .95); letter-spacing: .02em; }
+  .ta .rug { stroke: rgba(150,175,230,.55); stroke-width: 1.4; }
+  .ta .mk { fill: var(--det); stroke: #0B1424; stroke-width: 1.5; filter: drop-shadow(0 0 6px rgba(242,181,68,.7)); }
+  .ta .mk-t { font: 700 9.5px var(--metric); fill: #1A1405; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+  .ta .mk-w { fill: #0B1424; stroke: rgba(150,175,230,.65); stroke-width: 1.5; }
+  .ta .cur { stroke: #fff; stroke-width: 2; filter: drop-shadow(0 0 6px rgba(255,255,255,.8)); }
+  .ta .knob { fill: #fff; filter: drop-shadow(0 0 8px rgba(255,255,255,.9)); }
+  .ta .bub { fill: #fff; }
+  .ta .bub-t { font: 700 11px var(--metric); fill: #0B1424; text-anchor: middle; dominant-baseline: central; }
+  .ta .empty-t { font: 12px var(--font); fill: var(--faint); text-anchor: middle; }
+  .insight { margin-top: 14px; }
+  #bKept { background: linear-gradient(90deg, #D9952A, var(--det)); box-shadow: 0 0 10px rgba(242,181,68,.7); }
+  #bStable { background: linear-gradient(90deg, #2FA86A, var(--ok)); box-shadow: 0 0 10px rgba(79,209,139,.6); }
+  #bMargin { background: linear-gradient(90deg, #5B7BF0, var(--ui)); box-shadow: 0 0 10px rgba(124,156,255,.7); }
+  #iKept { color: var(--det); } #iStable { color: var(--ok); } #iMargin { color: var(--ui); }
+  .tflow { margin-top: 6px; }
+  .tflow svg.flow { margin: 10px 0 0; }
+  .flow .pulse.k { fill: #FFE3A3; filter: drop-shadow(0 0 6px #F2B544) drop-shadow(0 0 12px #F2B544); }
+  .spec-cap { margin-top: 16px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  .spec-cap b { color: var(--text); font-weight: 600; }
+  .legend-ta { display: flex; gap: 14px; margin-top: 8px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
+  .legend-ta span::before { content: ""; display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: 3px; }
+  .legend-ta .l1::before { background: #F2B544; }
+  .legend-ta .l2::before { background: repeating-linear-gradient(90deg, #8EA8FF 0 4px, transparent 4px 7px); }
+  .legend-ta .l3::before { background: rgba(79, 209, 139, .7); }
+
+  .seg-ctrl { display: flex; margin: 0 22px; padding: 3px; border-radius: 11px; background: rgba(255,255,255,.04); border: 1px solid var(--edge); }
+  .seg-ctrl button { flex: 1; height: 30px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; font-weight: 600; font-size: 12.5px; }
+  .seg-ctrl button[aria-selected="true"] { background: var(--glass-2); color: var(--text); box-shadow: 0 1px 0 rgba(255,255,255,.06) inset, 0 4px 12px rgba(0,0,0,.25); }
+  .seg-ctrl .n { color: var(--det); margin-left: 4px; }
+  .panel { overflow: auto; padding: 14px 22px 22px; min-height: 0; }
+  .panel[hidden] { display: none; }
+
+  /* specimen strips */
+  .specs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .specs li { border-radius: 14px; overflow: hidden; border: 1px solid var(--edge); background: rgba(255,255,255,.03); cursor: pointer; transition: border-color .15s, transform .15s; }
+  .specs li:hover, .specs li.hot { border-color: rgba(242, 181, 68, .7); transform: translateY(-1px); }
+  .specs .paper { position: relative; height: 84px; background: #FBFAF6;
+                  background-image: linear-gradient(transparent 63px, rgba(30, 47, 122, .18) 63px, rgba(30, 47, 122, .18) 64px, transparent 64px); }
+  .specs canvas { position: absolute; inset: 6px 12px; width: calc(100% - 24px); height: calc(100% - 12px); object-fit: contain; }
+  .specs .no { position: absolute; left: 8px; top: 8px; width: 22px; height: 22px; border-radius: 7px; background: var(--det); color: #1A1405;
+               font-size: 12px; font-weight: 800; display: grid; place-items: center; box-shadow: 0 2px 8px rgba(242,181,68,.5); }
+  .specs .info { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+  .specs .ring { flex: none; width: 40px; height: 40px; position: relative; }
+  .specs .ring svg { width: 40px; height: 40px; transform: rotate(-90deg); }
+  .specs .ring circle { fill: none; stroke-width: 3.5; }
+  .specs .ring .trk { stroke: var(--line); }
+  .specs .ring .val { stroke: var(--det); stroke-linecap: round; stroke-dasharray: 100; transition: stroke-dashoffset .8s cubic-bezier(.2,.8,.2,1); }
+  .specs .ring span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+  .specs .meta { min-width: 0; flex: 1; }
+  .specs .meta strong { display: block; font-size: 13.5px; }
+  .specs .meta span { display: block; color: var(--muted); font: 11.5px var(--code); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note { color: var(--muted); margin: 6px 2px 0; font-size: 13px; }
+
+  /* pipeline */
+  .lat { display: flex; align-items: baseline; gap: 10px; }
+  .lat strong { font: 600 64px/.95 var(--metric); font-stretch: 87.5%; letter-spacing: -.02em;
+                background: linear-gradient(180deg, #FFFFFF, #AFC0EA); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lat span { color: var(--muted); font-size: 14px; }
+  .lat-sub { color: var(--muted); font-size: 12.5px; margin-top: 6px; }
+  .lat-sub b { color: var(--ok); font-weight: 600; }
+  svg.flow { display: block; width: 100%; height: auto; margin: 18px 0 2px; overflow: visible; }
+  .flow .edge { fill: none; stroke: url(#gEdge); stroke-width: 2.5; stroke-linecap: round; }
+  .flow .edge.glow { stroke-width: 10; opacity: .14; }
+  .flow .halo { fill: rgba(142,168,255,.06); stroke: rgba(142,168,255,.25); stroke-width: 1; }
+  .flow .arc { fill: none; stroke-width: 3.5; stroke-linecap: round; }
+  .flow .core { filter: drop-shadow(0 0 8px currentColor); }
+  .flow text.ms { font: 600 17px var(--metric); fill: var(--text); text-anchor: middle; }
+  .flow text.nm { font: 600 10.5px var(--font); fill: var(--muted); text-anchor: middle; letter-spacing: .02em; }
+  .flow .pulse { fill: #fff; filter: drop-shadow(0 0 6px #9DB4FF) drop-shadow(0 0 14px #7C9CFF); }
+  .share { display: flex; gap: 3px; height: 8px; margin-top: 18px; }
+  .share i { display: block; border-radius: 4px; min-width: 6px; }
+  .legend { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .legend div { font-size: 11.5px; color: var(--muted); }
+  .legend b { display: block; font: 500 18px var(--metric); color: var(--text); margin-top: 2px; }
+  .legend span { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 1px; }
+  .spec { margin-top: 20px; padding: 4px 0 0; border-top: 1px solid var(--edge); font-size: 12.5px; }
+  .spec div { display: flex; align-items: baseline; gap: 8px; padding: 8px 0 0; }
+  .spec dt { color: var(--muted); white-space: nowrap; }
+  .spec .dots { flex: 1; border-bottom: 1px dotted rgba(150,175,230,.3); transform: translateY(-3px); }
+  .spec dd { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+
+  pre.json { margin: 0; padding: 16px; border-radius: 12px; background: rgba(5, 10, 20, .65); border: 1px solid var(--edge); color: #C9D6EE;
+             font: 12px/1.65 var(--code); white-space: pre; overflow: auto; counter-reset: ln; }
+  .j-k { color: #9DB4FF; } .j-s { color: #93E2B2; } .j-n { color: #F2C46A; } .j-b { color: #FF9FC4; } .j-p { color: #5E7090; }
+  .json-actions { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+
+  .privacy { position: fixed; z-index: 14; left: 22px; bottom: 30px; max-width: 200px; line-height: 1.3; display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
+  .privacy svg { color: var(--ok); filter: drop-shadow(0 0 6px rgba(79,209,139,.6)); }
+
+  .toast { position: fixed; left: 50%; top: 80px; transform: translateX(-50%); padding: 12px 16px; border-radius: 12px; border-left: 3px solid var(--bad);
+           max-width: min(560px, 92vw); display: none; z-index: 40; }
+  .toast.show { display: block; }
+  .help { position: fixed; right: calc(var(--hud) + 44px); top: 70px; z-index: 30; border-radius: 14px; padding: 12px 16px; width: 250px; display: none; }
+  .help.show { display: block; }
+  .help div { display: flex; justify-content: space-between; padding: 5px 0; font-size: 12.5px; color: var(--muted); }
+
+  body.intro-done .top, body.intro-done .hud, body.intro-done .dock, body.intro-done .film, body.intro-done .stage { animation: appin .8s cubic-bezier(.2,.8,.2,1) both; }
+  body.intro-done .hud { animation-name: hudin; animation-delay: .1s; }
+  body.intro-done .dock { animation-name: dockin; animation-delay: .2s; }
+  body.intro-done .film { animation-name: filmin; animation-delay: .15s; }
+  @keyframes appin { from { opacity: 0; } }
+  @keyframes hudin { from { opacity: 0; transform: translateX(24px); } }
+  @keyframes dockin { from { opacity: 0; transform: translate(-50%, 20px); } }
+  @keyframes filmin { from { opacity: 0; transform: translateX(-20px); } }
+
+  /* ---------------- intro ---------------- */
+  #intro { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; overflow: hidden;
+           background: radial-gradient(ellipse 70% 60% at 50% 45%, #18294A 0%, #0F1A2C 55%, #0A1220 100%); }
+  #intro::before { content: ""; position: absolute; inset: -50%; opacity: 0; animation: gridin 1.4s .1s ease-out forwards;
+           background-image: linear-gradient(rgba(124,156,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(124,156,255,.07) 1px, transparent 1px);
+           background-size: 40px 40px; transform: perspective(700px) rotateX(58deg) translateY(10%); transform-origin: 50% 60%;
+           mask-image: radial-gradient(ellipse at center, black 20%, transparent 65%); }
+  @keyframes gridin { to { opacity: 1; } }
+  #intro.out { animation: introout .7s cubic-bezier(.6,0,.2,1) forwards; }
+  @keyframes introout { to { opacity: 0; transform: scale(1.08); filter: blur(6px); visibility: hidden; } }
+  .intro-stage { position: relative; width: min(760px, 92vw); text-align: center; }
+  .intro-stage svg { width: 100%; height: auto; overflow: visible; }
+  #iFl { fill: none; stroke: #E4EBFF; stroke-width: 3.4; stroke-linecap: round; stroke-dasharray: 480; stroke-dashoffset: 480;
+         filter: drop-shadow(0 0 6px rgba(140, 170, 255, .75)); }
+  #iFl.on { animation: draw .35s ease-out forwards; }
+  #iSig { fill: none; stroke: #E4EBFF; stroke-width: 4.2; stroke-linecap: round; stroke-linejoin: round;
+          filter: drop-shadow(0 0 6px rgba(140, 170, 255, .75)); }
+  #iBase { stroke: rgba(147, 163, 189, .5); stroke-width: 1.5; stroke-dasharray: 600; stroke-dashoffset: 600; animation: draw .7s .15s ease-out forwards; }
+  #iNib { fill: #fff; filter: drop-shadow(0 0 10px #9DB4FF) drop-shadow(0 0 22px #7C9CFF); opacity: 0; }
+  #iRet path { fill: none; stroke: #F2B544; stroke-width: 3.5; stroke-linecap: round; stroke-dasharray: 300; stroke-dashoffset: 300;
+               filter: drop-shadow(0 0 8px rgba(242, 181, 68, .8)); }
+  #iRet.on path { animation: draw .5s cubic-bezier(.2,.8,.2,1) forwards; }
+  #iRet rect.fill { fill: rgba(242, 181, 68, .0); transition: fill .4s; }
+  #iRet.on rect.fill { fill: rgba(242, 181, 68, .07); }
+  #iSweep { fill: url(#gSweep); opacity: 0; }
+  #iTag { opacity: 0; transform: translateY(6px); transition: opacity .3s, transform .3s; }
+  #iTag.on { opacity: 1; transform: none; }
+  #iTag rect { fill: #F2B544; }
+  #iTag text { fill: #1A1405; font: 700 15px var(--font); dominant-baseline: central; }
+  .intro-title { margin-top: 18px; opacity: 0; transform: translateY(10px); transition: opacity .6s, transform .6s cubic-bezier(.2,.8,.2,1); }
+  .intro-title.on { opacity: 1; transform: none; }
+  .intro-title h1 { margin: 0; font: 650 clamp(30px, 4.4vw, 46px)/1.1 var(--display); letter-spacing: -.025em; color: #F2F5FB; }
+  .intro-title p { margin: 10px 0 0; color: var(--muted); font-size: 15px; }
+  .intro-title p b { color: var(--det); font-weight: 600; }
+  .intro-skip { position: absolute; right: 22px; bottom: 20px; background: none; border: 1px solid var(--line-2); color: var(--muted);
+                border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12.5px; }
+  .intro-skip:hover { color: var(--text); border-color: var(--ui); }
+
+  @media (max-width: 1100px) {
+    body { overflow: auto; height: auto; }
+    html { height: auto; }
+    .top { position: sticky; flex-wrap: wrap; height: auto; padding: 12px 14px; gap: 10px; background: rgba(11,20,36,.85); backdrop-filter: blur(12px); }
+    .modelpill { order: 3; width: 100%; overflow-x: auto; }
+    .stage { position: relative; inset: auto; height: 62vh; margin: 8px 12px 0; }
+    .film { display: none; }
+    .dock { position: sticky; left: auto; bottom: 10px; transform: none; margin: 10px auto; width: max-content; max-width: calc(100vw - 20px); overflow-x: auto; }
+    .hud { position: relative; inset: auto; width: auto; margin: 0 12px 16px; display: block; }
+    .help { right: 12px; }
+    .privacy { position: static; justify-content: center; padding: 0 0 18px; }
+    @keyframes dockin { from { opacity: 0; transform: translateY(20px); } }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #intro { display: none; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .det path.br, #eSig, #eFl { stroke-dashoffset: 0 !important; }
+    .det rect.b, .det .tag { opacity: 1; }
+  }
+
+  /* ---------------- verify / compare + ink pad ---------------- */
+  .vc { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(4, 9, 18, .62); backdrop-filter: blur(6px); }
+  .vc[hidden], .vc-drop[hidden], .vc-pad[hidden] { display: none; }
+  .vc-card { width: min(920px, 100%); max-height: calc(100vh - 40px); overflow: auto; border-radius: 20px; padding: 20px 22px 22px; }
+  .vc-head { display: flex; align-items: center; gap: 14px; }
+  .vc-head h2 { margin: 0; font: 600 17px var(--display); letter-spacing: -.01em; flex: none; }
+  .vc-head .seg-ctrl { margin: 0 0 0 auto; width: 250px; }
+  .vc-help { color: var(--muted); font-size: 13px; margin: 8px 0 14px; }
+  .vc-slots { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .vc-slot { border: 1px solid var(--edge); border-radius: 14px; padding: 12px; background: rgba(255,255,255,.025); min-width: 0; }
+  .vc-slot header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .vc-slot header b { font-size: 13px; }
+  .vc-src { display: flex; gap: 3px; padding: 2px; border-radius: 9px; background: rgba(255,255,255,.05); }
+  .vc-src button { height: 24px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 600; }
+  .vc-src button[aria-pressed="true"] { background: var(--glass-2); color: var(--text); }
+  .vc-drop { display: flex; align-items: center; gap: 12px; min-height: 150px; border: 1.5px dashed var(--edge-hi); border-radius: 12px; padding: 12px; cursor: pointer; color: var(--muted); font-size: 12.5px; }
+  .vc-drop:hover, .vc-drop.over { border-color: var(--ui); background: rgba(142,168,255,.08); }
+  .vc-drop img { width: 96px; height: 120px; object-fit: contain; border-radius: 6px; background: #fff; flex: none; }
+  .vc-drop b { display: block; color: var(--text); font-size: 13px; word-break: break-all; }
+  .vc-pad canvas { display: block; width: 100%; height: 150px; border-radius: 10px; background: #fff; touch-action: none; cursor: crosshair; }
+  .vc-pad .tools { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .vc-pad .tools button { height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--edge-hi); background: none; color: var(--text); cursor: pointer; font-size: 12px; }
+  .vc-pad .tools input { width: 80px; accent-color: var(--ui); }
+  .vc-pad .tools span { margin-left: auto; }
+  .vc-go { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+  .vc-status { color: var(--muted); font-size: 13px; }
+  .vc-out { margin-top: 16px; }
+  .vc-verdict { padding: 12px 14px; border-radius: 12px; font: 600 16px var(--display); margin-bottom: 12px; }
+  .vc-verdict.ok { background: rgba(79,209,139,.14); color: var(--ok); } .vc-verdict.no { background: rgba(255,122,107,.14); color: var(--bad); }
+  .vc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .vc-det { border: 1px solid var(--edge); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; }
+  .vc-det img { width: 100%; height: 90px; object-fit: contain; background: #fff; border-radius: 6px; }
+  .vc-det .r { display: flex; justify-content: space-between; color: var(--muted); } .vc-det .r b { color: var(--text); }
+  .vc-bar { position: relative; height: 7px; border-radius: 9px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .vc-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 9px; } .vc-bar u { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
+  .vc-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; } .vc-pair img { width: 100%; height: 130px; object-fit: contain; background: #fff; border-radius: 10px; }
+  @media (max-width: 760px) { .vc-slots { grid-template-columns: 1fr; } .vc-head .seg-ctrl { width: 180px; } }
+</style>
+</head>
+<body>
+<div class="world" aria-hidden="true"></div>
+<div id="intro" aria-hidden="true">
+  <div class="intro-stage">
+    <svg viewBox="0 0 640 260">
+      <defs><linearGradient id="gSweep" x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0" stop-color="#7C9CFF" stop-opacity="0"/><stop offset=".85" stop-color="#7C9CFF" stop-opacity=".35"/><stop offset="1" stop-color="#C9D6FF" stop-opacity=".95"/></linearGradient></defs>
+      <line id="iBase" x1="60" y1="200" x2="580" y2="200"/>
+      <path id="iSig" d="M78 168 C 96 92, 150 58, 142 104 C 134 150, 74 164, 104 134 C 134 104, 176 84, 186 122 C 192 146, 178 154, 204 134
+        C 228 114, 232 92, 244 118 C 252 138, 262 144, 282 114 C 296 92, 302 84, 312 110 C 322 140, 334 134, 348 108
+        C 362 82, 374 70, 378 102 C 382 134, 396 138, 414 112 C 432 86, 444 58, 466 78 C 488 100, 456 146, 498 128
+        C 530 114, 548 98, 586 102"/>
+      <path id="iFl" d="M 96 186 C 230 176, 400 172, 572 166"/>
+      <g id="iRet"><rect class="fill" id="iRetBox"/><path id="iBr"/><rect id="iSweep"/></g>
+      <g id="iTag"><rect id="iTagBg" rx="7" height="28"/><text id="iTagTxt">signature 0.000</text></g>
+      <circle id="iNib" r="5"/>
+    </svg>
+    <div class="intro-title" id="iTitle">
+      <h1>Signature Finder</h1>
+      <p>On-device signature detection with <b>YOLO26</b></p>
+    </div>
+  </div>
+  <button class="intro-skip" id="iSkip">Skip intro</button>
+</div>
+
+
+<header class="top">
+  <div class="logo">
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+      <rect x=".5" y=".5" width="29" height="29" rx="8" fill="#14233D" stroke="#33496F"/>
+      <path d="M6 19c2.5-6 4.5-8.5 5.7-7.3S9.6 19 12.3 17.3s3-5.3 4.4-4.4 0 5.2 2.2 4.4S22 13 24 13" stroke="#F2B544" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      <path d="M5 8V5h3M25 8V5h-3M5 22v3h3M25 22v3h-3" stroke="#8EA8FF" stroke-width="1.4" fill="none"/>
+    </svg>
+    Signature Finder
+  </div>
+  <div class="modelpill glass" id="modelpill"><span class="seg"><span class="led"></span><span>Connecting</span></span></div>
+  <div class="spacer"></div>
+  <button class="btn iconbtn glass" id="helpBtn" aria-expanded="false" aria-label="Keyboard shortcuts"><kbd style="border:0">?</kbd></button>
+  <button class="btn glass" id="vcBtn">Verify / Compare</button>
+  <button class="btn primary" id="openBtn">Open document <kbd>O</kbd></button>
+  <input type="file" id="file" class="sr-only" accept="image/jpeg,image/png,image/bmp,image/tiff,application/pdf">
+</header>
+
+<div class="help glass" id="help" role="dialog" aria-label="Keyboard shortcuts">
+  <div><span>Open document</span><kbd>O</kbd></div>
+  <div><span>Fit to screen</span><kbd>0</kbd></div>
+  <div><span>Zoom in or out</span><span><kbd>+</kbd> <kbd>&minus;</kbd></span></div>
+  <div><span>Show or hide boxes</span><kbd>B</kbd></div>
+  <div><span>Focus on signatures</span><kbd>F</kbd></div>
+  <div><span>Previous or next page</span><span><kbd>&larr;</kbd> <kbd>&rarr;</kbd></span></div>
+</div>
+
+<nav class="film glass" aria-label="This session">
+  <span class="lbl">Session</span>
+  <div id="thumbs" style="display:flex;flex-direction:column;gap:12px;align-items:center"></div>
+</nav>
+
+<section class="stage" id="stageSec" aria-label="Document viewer">
+  <div class="canvas" id="canvas">
+    <div class="ticker glass" id="ticker" role="status" aria-live="polite"><span class="spin"></span>
+      <ol><li>Reading document</li><li>Running YOLO26</li><li>Locking signatures</li></ol></div>
+    <div class="stagewrap" id="stagewrap" hidden>
+      <img id="img" alt="">
+      <svg id="ov" aria-hidden="true"></svg>
+      <div class="scanbar"></div>
+    </div>
+    <div class="empty" id="empty">
+      <div class="finder glass" id="finder" role="button" tabindex="0" aria-label="Open a document">
+        <svg class="ret" preserveAspectRatio="none" viewBox="0 0 100 100" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M0,9V0H7 M93,0H100V9 M100,91V100H93 M7,100H0V91"/></svg>
+        <svg class="loop" viewBox="40 40 570 175" aria-hidden="true">
+          <line id="eBase" x1="60" y1="200" x2="590" y2="200"/>
+          <path id="eSig" d="M78 168 C 96 92, 150 58, 142 104 C 134 150, 74 164, 104 134 C 134 104, 176 84, 186 122 C 192 146, 178 154, 204 134
+            C 228 114, 232 92, 244 118 C 252 138, 262 144, 282 114 C 296 92, 302 84, 312 110 C 322 140, 334 134, 348 108
+            C 362 82, 374 70, 378 102 C 382 134, 396 138, 414 112 C 432 86, 444 58, 466 78 C 488 100, 456 146, 498 128
+            C 530 114, 548 98, 586 102"/>
+          <path id="eFl" d="M 96 186 C 230 176, 400 172, 572 166"/>
+        </svg>
+        <h2>Drop a document to find every signature</h2>
+        <p>Cheques, forms, contracts and letters. JPG, PNG or PDF up to 15&nbsp;MB.</p>
+        <span class="btn primary">Choose a file</span>
+        <small>or press <kbd>O</kbd> anywhere</small>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="dock glass" role="toolbar" aria-label="Viewer">
+  <button class="tool" id="zoomOut" aria-label="Zoom out" title="Zoom out (−)">&minus;</button>
+  <span class="zoom num" id="zoomLbl">100%</span>
+  <button class="tool" id="zoomIn" aria-label="Zoom in" title="Zoom in (+)">+</button>
+  <button class="tool" id="fit" title="Fit to screen (0)">Fit</button>
+  <span class="sep"></span>
+  <button class="tool" id="tBoxes" aria-pressed="true" title="Boxes (B)">Boxes</button>
+  <button class="tool" id="tLabels" aria-pressed="true">Labels</button>
+  <button class="tool" id="tFocus" aria-pressed="false" title="Focus (F)">Focus</button>
+  <span class="sep" id="pageSep" hidden></span>
+  <div class="pages" id="pages"></div>
+  <span class="sep"></span>
+  <button class="tool" id="dlPng" disabled title="Download the page with signatures marked">Export</button>
+</div>
+
+<aside class="hud glass" aria-label="Results">
+  <div class="hero">
+    <div class="kicker" id="fileLbl">No document loaded</div>
+    <div class="big"><strong class="num" id="count">0</strong><span id="countLbl">signatures</span></div>
+    <div class="readout">
+      <div class="ro"><span class="k">Confidence</span><span class="v num" id="sConf">&ndash;</span><i class="bar"><b id="bConf"></b></i></div>
+      <div class="ro"><span class="k">Inference</span><span class="v num" id="sInf">&ndash;</span><i class="bar"><b id="bInf"></b></i></div>
+      <div class="ro"><span class="k">Coverage</span><span class="v num" id="sCov">&ndash;</span><i class="bar"><b id="bCov"></b></i></div>
+    </div>
+  </div>
+
+  <div class="threshold">
+    <div class="row"><div><label for="thr">Threshold analysis</label><small>Drag across the chart to set the operating point</small></div><output class="num" id="thrOut">0.40</output></div>
+    <div class="ta" id="ta">
+      <svg id="taSvg" viewBox="0 0 348 168" aria-hidden="true"></svg>
+      <input type="range" id="thr" class="sr-only" min="0.10" max="1.00" step="0.01" value="0.40" aria-label="Confidence threshold">
+    </div>
+    <div class="legend-ta"><span class="l1">Confidence density</span><span class="l2">Signatures kept</span><span class="l3">Stable range</span></div>
+    <div class="readout insight">
+      <div class="ro"><span class="k">Kept</span><span class="v num" id="iKept">&ndash;</span><i class="bar"><b id="bKept"></b></i></div>
+      <div class="ro"><span class="k">Stable width</span><span class="v num" id="iStable">&ndash;</span><i class="bar"><b id="bStable"></b></i></div>
+      <div class="ro"><span class="k">Margin</span><span class="v num" id="iMargin">&ndash;</span><i class="bar"><b id="bMargin"></b></i></div>
+    </div>
+    <div id="tflow" class="tflow"></div>
+    <div class="spec-cap" id="specCap">Open a document to see how the result changes with the threshold.</div>
+  </div>
+
+  <div class="seg-ctrl" role="tablist">
+    <button role="tab" aria-selected="true" data-tab="dets">Signatures<span class="n num" id="tabN"></span></button>
+    <button role="tab" aria-selected="false" data-tab="pipe">Pipeline</button>
+    <button role="tab" aria-selected="false" data-tab="json">JSON</button>
+  </div>
+  <div class="panel" id="p-dets" role="tabpanel"><ol class="specs" id="dets"></ol><p class="note" id="detNote">Each signature the model finds appears here as a clean specimen with its confidence and position.</p></div>
+  <div class="panel" id="p-pipe" role="tabpanel" hidden>
+    <div class="pipe" id="pipe"><p class="note">Stage timings appear after the first document.</p></div>
+    <dl class="spec" id="spec"></dl>
+  </div>
+  <div class="panel" id="p-json" role="tabpanel" hidden>
+    <div class="json-actions"><button class="btn" id="copyJson" disabled>Copy</button><button class="btn" id="dlJson" disabled>Download .json</button></div>
+    <pre class="json" id="json">{}</pre>
+  </div>
+</aside>
+
+<div class="privacy"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm-1.2 13.6-3.4-3.4 1.4-1.4 2 2 4.6-4.6 1.4 1.4-6 6Z"/></svg>Local only. Nothing is saved.</div>
+<div class="toast glass" id="toast" role="alert"></div>
+
+
+<div class="vc" id="vc" hidden>
+  <div class="vc-card glass" role="dialog" aria-label="Verify or compare signatures">
+    <div class="vc-head">
+      <h2>Signature match</h2>
+      <div class="seg-ctrl" role="tablist"><button id="vcTabV" aria-selected="true">Verify document</button><button id="vcTabC" aria-selected="false">Compare two</button></div>
+      <button class="btn iconbtn glass" id="vcClose" aria-label="Close">&times;</button>
+    </div>
+    <p class="vc-help" id="vcHelp"></p>
+    <div class="vc-slots"><section class="vc-slot" id="slotA"></section><section class="vc-slot" id="slotB"></section></div>
+    <div class="vc-go"><button class="btn primary" id="vcRun" disabled>Run</button><span class="vc-status" id="vcStatus" aria-live="polite"></span></div>
+    <div class="vc-out" id="vcOut"></div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const S = { runs: [], cur: -1, page: 0, thr: 0.40, scale: 1, tx: 0, ty: 0, hot: -1, health: null, animate: false };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------------- intro ---------------- */
+(function intro() {
+  const el = $('intro');
+  const force = new URLSearchParams(location.search).has('intro');
+  let seen = false; try { seen = sessionStorage.getItem('sf_intro') === '1'; } catch (e) {}
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const finish = () => {
+    if (el.dataset.done) return; el.dataset.done = '1';
+    try { sessionStorage.setItem('sf_intro', '1'); } catch (e) {}
+    el.classList.add('out'); document.body.classList.add('intro-done');
+    setTimeout(() => el.remove(), 750);
+  };
+  if ((seen && !force) || reduce) { el.remove(); return; }
+  $('iSkip').onclick = finish; el.addEventListener('click', finish);
+  addEventListener('keydown', e => { if (!el.isConnected || el.dataset.done) return; e.stopPropagation(); e.preventDefault(); finish(); }, { capture: true, once: true });
+
+  const sig = $('iSig'), nib = $('iNib'), len = sig.getTotalLength();
+  sig.style.strokeDasharray = len; sig.style.strokeDashoffset = len;
+  const t0 = performance.now() + 450, dur = 1350;
+  const ease = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  function write(t) {
+    const k = Math.max(0, Math.min(1, (t - t0) / dur)), e = ease(k), at = len * e;
+    sig.style.strokeDashoffset = len - at;
+    const pt = sig.getPointAtLength(at);
+    nib.setAttribute('cx', pt.x); nib.setAttribute('cy', pt.y);
+    nib.style.opacity = k > 0 && k < 1 ? 1 : 0;
+    if (k < 1) requestAnimationFrame(write); else { $('iFl').classList.add('on'); setTimeout(lock, 280); }
+  }
+  requestAnimationFrame(write);
+
+  function lock() {
+    const b1 = sig.getBBox(), b2 = $('iFl').getBBox(), b = { x: Math.min(b1.x, b2.x), y: Math.min(b1.y, b2.y), width: Math.max(b1.x + b1.width, b2.x + b2.width) - Math.min(b1.x, b2.x), height: Math.max(b1.y + b1.height, b2.y + b2.height) - Math.min(b1.y, b2.y) }, pad = 14, x1 = b.x - pad, y1 = b.y - pad, x2 = b.x + b.width + pad, y2 = b.y + b.height + pad, L = 30;
+    $('iBr').setAttribute('d', `M${x1},${y1 + L}V${y1}H${x1 + L} M${x2 - L},${y1}H${x2}V${y1 + L} M${x2},${y2 - L}V${y2}H${x2 - L} M${x1 + L},${y2}H${x1}V${y2 - L}`);
+    const box = $('iRetBox'); box.setAttribute('x', x1); box.setAttribute('y', y1); box.setAttribute('width', x2 - x1); box.setAttribute('height', y2 - y1); box.setAttribute('rx', 6);
+    $('iRet').classList.add('on');
+    // one scan sweep over the locked signature
+    const sw = $('iSweep'); sw.setAttribute('x', x1); sw.setAttribute('width', x2 - x1); sw.setAttribute('height', 46);
+    const s0 = performance.now();
+    (function sweep(t) {
+      const k = Math.min(1, (t - s0) / 650);
+      sw.setAttribute('y', y1 + (y2 - y1 - 46) * k); sw.style.opacity = k < 1 ? 1 : 0;
+      if (k < 1) requestAnimationFrame(sweep);
+    })(s0);
+    // confidence tag counts up
+    setTimeout(() => {
+      const tag = $('iTag'), bg = $('iTagBg'), tx = $('iTagTxt');
+      bg.setAttribute('x', x1); bg.setAttribute('y', y1 - 38); bg.setAttribute('width', 178);
+      tx.setAttribute('x', x1 + 12); tx.setAttribute('y', y1 - 24);
+      tag.classList.add('on');
+      const c0 = performance.now();
+      (function count(t) {
+        const k = Math.min(1, (t - c0) / 700), v = 0.987 * (1 - Math.pow(1 - k, 3));
+        tx.textContent = `signature  ${v.toFixed(3)}`;
+        if (k < 1) requestAnimationFrame(count);
+      })(c0);
+    }, 300);
+    setTimeout(() => $('iTitle').classList.add('on'), 650);
+    setTimeout(finish, 2300);
+  }
+})();
+
+
+/* ---------------- empty state: the signature keeps writing itself ---------------- */
+(function loop() {
+  if (reduceMotion) return;
+  const sig = $('eSig'), fl = $('eFl'), L1 = sig.getTotalLength(), L2 = fl.getTotalLength();
+  sig.style.strokeDasharray = L1; fl.style.strokeDasharray = L2;
+  let t0 = performance.now();
+  (function frame(t) {
+    if (!$('empty').hidden) {
+      const k = ((t - t0) % 5200) / 5200;              // 5.2 s cycle
+      const w = Math.min(1, k / .42), f = Math.max(0, Math.min(1, (k - .44) / .1));
+      const fade = k > .86 ? 1 - (k - .86) / .14 : 1;
+      const e = w < .5 ? 2 * w * w : 1 - Math.pow(-2 * w + 2, 2) / 2;
+      sig.style.strokeDashoffset = L1 * (1 - e); fl.style.strokeDashoffset = L2 * (1 - f);
+      sig.style.opacity = fl.style.opacity = fade;
+    }
+    requestAnimationFrame(frame);
+  })(t0);
+})();
+
+/* ---------------- health ---------------- */
+fetch('/api/health').then(r => r.json()).then(h => {
+  S.health = h;
+  const mp = $('modelpill');
+  if (!h.ready) { mp.innerHTML = `<span class="seg err" title="${esc(h.error || '')}"><span class="led"></span><span>Model not loaded</span></span>`; return; }
+  const gpu = h.gpu ? h.gpu.replace('NVIDIA ', '').replace(' Laptop GPU', '') : 'CPU';
+  mp.innerHTML = `<span class="seg ready"><span class="led"></span><b>Ready</b></span>
+    <span class="seg">Model <b>${esc(h.run)}</b></span><span class="seg">Device <b>${esc(gpu)}</b></span><span class="seg">Input <b>${h.imgsz}px</b></span>`;
+  const kv = (k, v) => `<div><dt>${k}</dt><span class="dots"></span><dd title="${esc(v)}">${esc(v)}</dd></div>`;
+  $('spec').innerHTML = kv('Weights', h.model) + kv('Run', h.run) + kv('Device', h.gpu || 'CPU') + kv('Input', `${h.imgsz} × ${h.imgsz}, ${h.resize}`) + kv('Score floor', h.min_conf.toFixed(2));
+}).catch(() => { $('modelpill').innerHTML = `<span class="seg err"><span class="led"></span><span>Server not reachable</span></span>`; });
+
+/* ---------------- open / drop ---------------- */
+const pick = () => $('file').click();
+$('openBtn').onclick = pick; $('finder').onclick = pick;
+$('finder').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } };
+$('file').onchange = e => { const f = e.target.files[0]; if (f) run(f); e.target.value = ''; };
+const cv = $('canvas');
+['dragenter', 'dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); $('finder').classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); $('finder').classList.remove('over'); }));
+document.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) run(f); });
+
+async function run(file) {
+  toast('');
+  S.file = file;
+  if (file.size > 15 * 1024 * 1024) return toast('This file is larger than 15 MB. Use a smaller scan or split the PDF.');
+  cv.classList.add('busy'); ticker(true);
+  if (file.type.startsWith('image/')) showImage(URL.createObjectURL(file), null, true);
+  $('fileLbl').textContent = `Analysing ${file.name}`;
+  try {
+    // keep the scan visible for a moment even when the GPU answers in a few milliseconds
+    const [r] = await Promise.all([
+      fetch('/api/detect?filename=' + encodeURIComponent(file.name), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }),
+      new Promise(res => setTimeout(res, reduceMotion ? 0 : 900))]);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || `The server returned an error (${r.status}).`);
+    S.runs.push(d); S.cur = S.runs.length - 1; S.page = 0; S.animate = true;
+    renderSession(); renderAll(true);
+  } catch (err) {
+    toast(err.message);
+    $('fileLbl').textContent = S.cur >= 0 ? S.runs[S.cur].filename : 'No document loaded';
+    if (S.cur < 0) { $('stagewrap').hidden = true; $('empty').hidden = false; }
+  } finally { cv.classList.remove('busy'); ticker(false); }
+}
+
+/* ---------------- viewer ---------------- */
+function showImage(src, onload, fitNow) {
+  $('empty').hidden = true; $('stagewrap').hidden = false;
+  const img = $('img');
+  img.onload = () => { if (fitNow) fit(); if (onload) onload(); };
+  img.src = src;
+}
+function applyT() { $('stagewrap').style.transform = `translate(${S.tx}px, ${S.ty}px) scale(${S.scale})`; $('zoomLbl').textContent = Math.round(S.scale * 100) + '%'; }
+function fit() {
+  const img = $('img'); if (!img.naturalWidth) return;
+  const w = cv.clientWidth - 48, h = cv.clientHeight - 48;
+  S.scale = Math.min(w / img.naturalWidth, h / img.naturalHeight, 2);
+  S.tx = (cv.clientWidth - img.naturalWidth * S.scale) / 2; S.ty = (cv.clientHeight - img.naturalHeight * S.scale) / 2; applyT();
+}
+function zoomAt(f, cx = cv.clientWidth / 2, cy = cv.clientHeight / 2) {
+  const ns = Math.min(8, Math.max(.1, S.scale * f));
+  S.tx = cx - (cx - S.tx) * (ns / S.scale); S.ty = cy - (cy - S.ty) * (ns / S.scale); S.scale = ns; applyT();
+}
+$('zoomIn').onclick = () => zoomAt(1.25); $('zoomOut').onclick = () => zoomAt(.8); $('fit').onclick = fit;
+cv.addEventListener('wheel', e => { if ($('stagewrap').hidden) return; e.preventDefault(); const r = cv.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.12 : .89, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+let drag = null;
+cv.addEventListener('pointerdown', e => { if ($('stagewrap').hidden) return; drag = { x: e.clientX - S.tx, y: e.clientY - S.ty }; cv.classList.add('dragging'); cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => { if (!drag) return; S.tx = e.clientX - drag.x; S.ty = e.clientY - drag.y; applyT(); });
+cv.addEventListener('pointerup', () => { drag = null; cv.classList.remove('dragging'); });
+addEventListener('resize', () => { if (!$('stagewrap').hidden) fit(); });
+function toggle(btn, cls) { const on = btn.getAttribute('aria-pressed') !== 'true'; btn.setAttribute('aria-pressed', on); cv.classList.toggle(cls, cls.startsWith('hide') ? !on : on); }
+$('tBoxes').onclick = () => toggle($('tBoxes'), 'hide-boxes');
+$('tLabels').onclick = () => toggle($('tLabels'), 'hide-labels');
+$('tFocus').onclick = () => toggle($('tFocus'), 'focus');
+
+/* ---------------- rendering ---------------- */
+const run_ = () => S.runs[S.cur], pg = () => run_().pages[S.page];
+const shown = p => p.detections.filter(d => d.confidence >= S.thr);
+function renderAll(fitNow) {
+  const d = run_(), p = pg();
+  renderPages();
+  const draw = () => { renderOverlay(); renderHud(); };
+  if ($('img').dataset.src !== p.image) { $('img').dataset.src = p.image; showImage(p.image, draw, fitNow); } else { draw(); if (fitNow) fit(); }
+  $('img').alt = `Page ${S.page + 1} of ${d.filename}`;
+  $('dlPng').disabled = false;
+}
+function renderPages() {
+  const el = $('pages'); el.innerHTML = ''; const d = run_();
+  $('pageSep').hidden = !d || d.pages.length < 2;
+  if (!d || d.pages.length < 2) return;
+  d.pages.forEach((p, i) => { const b = document.createElement('button'); b.className = 'tool'; b.textContent = `P${i + 1}`; b.title = `Page ${i + 1}`;
+    b.setAttribute('aria-pressed', i === S.page); b.onclick = () => { S.page = i; renderAll(true); }; el.appendChild(b); });
+}
+function renderOverlay() {
+  const p = pg(), ov = $('ov');
+  ov.setAttribute('viewBox', `0 0 ${p.width} ${p.height}`);
+  const all = p.detections.slice().sort((a, b) => b.confidence - a.confidence), fs = Math.max(12, p.width / 70);
+  let mask = '', g = '', k = 0;
+  all.forEach(det => {
+    const strong = det.confidence >= S.thr, [x1, y1, x2, y2] = det.box;
+    if (strong) { k++; mask += `<rect x="${x1}" y="${y1}" width="${x2 - x1}" height="${y2 - y1}" fill="black" rx="3"/>`; }
+    const pct = `${Math.round(det.confidence * 100)}%`, tw = (String(k).length + pct.length) * fs * .6 + fs * 1.6, dl = k * 140;
+    g += `<g class="det ${strong ? '' : 'weak'}" data-k="${strong ? k - 1 : -1}">
+      <rect class="b" x="${x1}" y="${y1}" width="${x2 - x1}" height="${y2 - y1}" rx="3" style="animation-delay:${dl}ms"/>
+      ${strong ? `<path class="br" d="${brackets(x1, y1, x2, y2, p.width)}" style="animation-delay:${dl}ms"/>
+      <g class="tag" style="animation-delay:${dl + 350}ms"><rect x="${x1}" y="${y1 - fs * 1.7}" width="${tw}" height="${fs * 1.45}" rx="${fs * .35}"/>
+      <text x="${x1 + fs * .45}" y="${y1 - fs * .97}" font-size="${fs}"><tspan font-weight="800">${k}</tspan><tspan dx="${fs * .6}" font-weight="600">${pct}</tspan></text></g>` : ''}</g>`;
+  });
+  ov.innerHTML = `<defs><mask id="m"><rect width="100%" height="100%" fill="white"/>${mask}</mask></defs><rect id="focusMask" width="${p.width}" height="${p.height}" mask="url(#m)"/>${g}`;
+  ov.querySelectorAll('g.det').forEach(el => { const i = +el.dataset.k; if (i < 0) return; el.onmouseenter = () => hot(i); el.onmouseleave = () => hot(-1); });
+}
+function setBar(id, frac) { const b = $(id); requestAnimationFrame(() => b.style.width = (Math.max(0, Math.min(1, frac)) * 100) + '%'); }
+function renderHud() {
+  const anim = S.animate; S.animate = false;
+  const d = run_(), p = pg(), dets = shown(p).sort((a, b) => b.confidence - a.confidence);
+  const total = d.pages.reduce((n, x) => n + shown(x).length, 0);
+  if (anim) countUp($('count'), total); else $('count').textContent = total;
+  $('countLbl').textContent = total === 1 ? 'signature' : 'signatures';
+  $('tabN').textContent = dets.length || '';
+  $('fileLbl').textContent = d.filename + (d.pages.length > 1 ? `, ${d.pages.length} pages${d.truncated ? ' (first 5)' : ''}` : '');
+  const all = d.pages.flatMap(shown);
+  const avg = all.length ? all.reduce((s, x) => s + x.confidence, 0) / all.length : 0;
+  const pctHtml = v => `${v.toFixed(1)}<small>%</small>`;
+  if (!all.length) $('sConf').textContent = '–'; else if (anim) countUp($('sConf'), avg * 100, pctHtml); else $('sConf').innerHTML = pctHtml(avg * 100);
+  setBar('bConf', avg);
+  const inf = d.timings ? d.timings.inference : d.ms;
+  $('sInf').innerHTML = inf < 1000 ? `${Math.round(inf)}<small>ms</small>` : `${(inf / 1000).toFixed(2)}<small>s</small>`; setBar('bInf', 1 - Math.min(1, inf / 500));
+  const area = dets.reduce((s, x) => s + (x.box[2] - x.box[0]) * (x.box[3] - x.box[1]), 0) / (p.width * p.height);
+  if (dets.length) $('sCov').innerHTML = pctHtml(area * 100); else $('sCov').textContent = '–'; setBar('bCov', Math.min(1, area * 10));
+  renderSpectrum(p); renderDets(dets, p); renderPipe(d);
+  const clean = { ...d, pages: d.pages.map(({ image, ...rest }) => rest) };
+  $('json').innerHTML = hl(JSON.stringify(clean, null, 2));
+  ['copyJson', 'dlJson'].forEach(id => $(id).disabled = false);
+}
+function renderSpectrum(p) {
+  const W = 348, H = 168, L = 26, R = 12, TOP = 26, BASE = 122, cs = p.detections.map(d => d.confidence).sort((a, b) => a - b), n = cs.length;
+  const X = c => L + (c - .1) / .9 * (W - L - R), T = S.thr, xt = X(T);
+  let svg = `<defs>
+    <linearGradient id="gKept" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#F2B544" stop-opacity=".75"/><stop offset="1" stop-color="#F2B544" stop-opacity=".05"/></linearGradient>
+    <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="rgba(150,175,230,.05)"/><line x1="0" y1="0" x2="0" y2="6" stroke="rgba(150,175,230,.28)" stroke-width="2"/></pattern>
+    <clipPath id="cK"><rect x="${xt}" y="0" width="${W}" height="${H}"/></clipPath><clipPath id="cR"><rect x="0" y="0" width="${xt}" height="${H}"/></clipPath></defs>`;
+  // grid + axis
+  svg += '<g class="grid">' + [.1, .2, .3, .4, .5, .6, .7, .8, .9, 1].map(c => `<line x1="${X(c)}" x2="${X(c)}" y1="${TOP}" y2="${BASE}"/>`).join('') + `<line x1="${L}" x2="${W - R}" y1="${BASE}" y2="${BASE}"/></g>`;
+  svg += [.1, .4, .7, 1].map(c => `<text class="axis-t" x="${X(c)}" y="${H - 8}" text-anchor="${c === .1 ? 'start' : c === 1 ? 'end' : 'middle'}">${c.toFixed(1)}</text>`).join('');
+  if (!n) {
+    ['bKept','bStable','bMargin'].forEach(id => setBar(id, 0)); $('tflow').innerHTML = '';
+    svg += `<text class="empty-t" x="${(L + W - R) / 2}" y="${(TOP + BASE) / 2}">No candidates on this page</text>`;
+  } else {
+    // stable range: thresholds that give exactly the same result
+    const lo = Math.max(.1, ...cs.filter(c => c < T)), hi = Math.min(1, ...cs.filter(c => c >= T));
+    svg += `<rect class="stable" x="${X(lo)}" y="${TOP}" width="${Math.max(0, X(hi) - X(lo))}" height="${BASE - TOP}"/>
+      <line class="stable-edge" x1="${X(lo)}" x2="${X(lo)}" y1="${TOP}" y2="${BASE}"/><line class="stable-edge" x1="${X(hi)}" x2="${X(hi)}" y1="${TOP}" y2="${BASE}"/>`;
+    if (X(hi) - X(lo) > 44) svg += `<text class="stable-t" x="${(X(lo) + X(hi)) / 2}" y="${TOP + 11}" text-anchor="middle">stable</text>`;
+    // kernel density of candidate confidences
+    const bw = .045, grid = Array.from({ length: 91 }, (_, i) => .1 + i * .01);
+    const dens = grid.map(c => cs.reduce((s, x) => s + Math.exp(-.5 * ((c - x) / bw) ** 2), 0));
+    const mx = Math.max(...dens), Y = v => BASE - v / mx * (BASE - TOP - 18);
+    const line = grid.map((c, i) => `${i ? 'L' : 'M'}${X(c).toFixed(1)},${Y(dens[i]).toFixed(1)}`).join('');
+    const area = `${line}L${X(1)},${BASE}L${X(.1)},${BASE}Z`;
+    svg += `<path class="dens-r" d="${area}" clip-path="url(#cR)"/><path class="dens-k" d="${area}" clip-path="url(#cK)"/><path class="dens-line" d="${line}"/>`;
+    // survival curve: how many signatures survive at each threshold
+    const SY = k => BASE - k / n * (BASE - TOP - 6);
+    let d = `M${X(.1)},${SY(n)}`, k = n;
+    cs.forEach(c => { d += `H${X(c)}V${SY(--k)}`; });
+    d += `H${X(1)}`;
+    svg += `<path class="surv" d="${d}"/><text class="axis-y" x="${L - 6}" y="${SY(n) + 4}">${n}</text><text class="axis-y" x="${L - 6}" y="${BASE + 4}">0</text>`;
+    // rug + markers (numbered like the boxes on the page)
+    const desc = cs.slice().reverse(); let kk = 0;
+    desc.forEach((c, i) => {
+      const kept = c >= T; if (kept) kk++;
+      const near = desc.slice(0, i).filter(o => Math.abs(o - c) < .05).length, y = BASE - 12 - near * 18;
+      svg += `<line class="rug" x1="${X(c)}" x2="${X(c)}" y1="${BASE}" y2="${BASE + 7}"/>`;
+      svg += kept ? `<circle class="mk" cx="${X(c)}" cy="${y}" r="8"/><text class="mk-t" x="${X(c)}" y="${y}">${kk}</text>` : `<circle class="mk-w" cx="${X(c)}" cy="${y + 4}" r="3.5"/>`;
+    });
+    // insight readout
+    const kept = cs.filter(c => c >= T).length;
+    $('iKept').innerHTML = `${kept}<small>of ${n}</small>`;
+    $('iStable').innerHTML = `${(hi - lo).toFixed(2)}<small>wide</small>`;
+    const m = Math.min(...[T - (cs.filter(c => c < T).length ? lo : -Infinity), (cs.filter(c => c >= T).length ? hi : Infinity) - T].map(Math.abs).filter(Number.isFinite));
+    $('iMargin').innerHTML = Number.isFinite(m) ? `${m.toFixed(2)}<small>±</small>` : '–';
+    renderDecision(n, kept, T); setBar('bKept', kept / n); setBar('bStable', (hi - lo) / .9); setBar('bMargin', Number.isFinite(m) ? m / .3 : 0);
+    const robust = m >= .15 ? 'a robust choice' : m >= .07 ? 'a reasonable choice' : 'close to a candidate, so small changes flip the result';
+    $('specCap').innerHTML = `Any threshold from <b>${lo.toFixed(2)}</b> to <b>${hi.toFixed(2)}</b> keeps the same <b>${kept}</b> signature${kept === 1 ? '' : 's'}. At ${T.toFixed(2)} the nearest candidate is ${m.toFixed(2)} away, ${robust}.`;
+  }
+  // operating point cursor
+  const bx = Math.min(W - R - 22, Math.max(L + 22, xt));
+  svg += `<line class="cur" x1="${xt}" x2="${xt}" y1="${TOP - 2}" y2="${BASE + 6}"/><circle class="knob" cx="${xt}" cy="${BASE}" r="5.5"/>
+    <rect class="bub" x="${bx - 22}" y="2" width="44" height="18" rx="9"/><text class="bub-t" x="${bx}" y="11.5">${T.toFixed(2)}</text>`;
+  $('taSvg').innerHTML = svg;
+}
+function renderDets(dets, p) {
+  const list = $('dets'); list.innerHTML = '';
+  const below = p.detections.length - dets.length;
+  $('detNote').textContent = !dets.length
+    ? (p.detections.length ? `Nothing above ${S.thr.toFixed(2)} on this page. Lower the threshold to review ${below} weaker candidate${below > 1 ? 's' : ''}.` : 'No signature found on this page.')
+    : below ? `${below} weaker candidate${below > 1 ? 's are' : ' is'} below the threshold, shown dashed on the page.` : '';
+  const img = $('img');
+  dets.forEach((det, i) => {
+    const [x1, y1, x2, y2] = det.box, w = x2 - x1, h = y2 - y1, pct = det.confidence * 100;
+    const li = document.createElement('li'); li.tabIndex = 0;
+    li.innerHTML = `<div class="paper"><canvas></canvas><span class="no">${i + 1}</span></div>
+      <div class="info"><div class="ring"><svg viewBox="0 0 40 40"><circle class="trk" cx="20" cy="20" r="15.9"/><circle class="val" cx="20" cy="20" r="15.9" pathLength="100" style="stroke-dashoffset:100"/></svg><span class="num">${Math.round(pct)}</span></div>
+      <div class="meta"><strong>Signature ${i + 1}</strong><span>${Math.round(w)} × ${Math.round(h)} px at ${Math.round(x1)}, ${Math.round(y1)}</span><span>${(w * h / (p.width * p.height) * 100).toFixed(2)}% of page, ${pct.toFixed(1)}% confidence</span></div></div>`;
+    const c = li.querySelector('canvas'), pad = 6;
+    c.width = w + pad * 2; c.height = h + pad * 2;
+    const ctx = c.getContext('2d'); ctx.drawImage(img, x1 - pad, y1 - pad, c.width, c.height, 0, 0, c.width, c.height);
+    li.onmouseenter = li.onfocus = () => hot(i); li.onmouseleave = li.onblur = () => hot(-1); li.onclick = () => centerOn(det.box);
+    list.appendChild(li);
+    const ring = li.querySelector('.val'); setTimeout(() => ring.style.strokeDashoffset = 100 - pct, 60 + i * 120);
+  });
+}
+function renderDecision(n, k, T) {
+  const st = [
+    { n: 'Candidates', v: String(n), f: 1, c: '#8EA8FF', x: 46 },
+    { n: 'Threshold', v: T.toFixed(2), f: T, c: '#F2B544', x: 170 },
+    { n: 'Kept', v: String(k), f: n ? k / n : 0, c: '#4FD18B', x: 294 }];
+  const nodes = st.map(o => {
+    const r = 15 + Math.sqrt(o.f) * 16, C = 2 * Math.PI * (r + 7);
+    return `<g class="node" style="color:${o.c}">
+      <circle class="halo" cx="${o.x}" cy="52" r="${r + 7}"/>
+      <circle class="arc" cx="${o.x}" cy="52" r="${r + 7}" stroke="${o.c}" stroke-dasharray="${C * o.f} ${C}" transform="rotate(-90 ${o.x} 52)"/>
+      <circle class="core" cx="${o.x}" cy="52" r="${Math.max(5, r * .32)}" fill="${o.c}"/>
+      <text class="ms" x="${o.x}" y="${52 + r + 30}">${o.v}</text>
+      <text class="nm" x="${o.x}" y="${52 + r + 46}">${o.n}</text></g>`;
+  }).join('');
+  const path = 'M46 52 C 92 6, 124 98, 170 52 S 248 6, 294 52';
+  // one glowing pulse per kept signature, staggered along the path
+  const pulses = reduceMotion ? '' : Array.from({ length: Math.max(1, k) }, (_, i) =>
+    `<circle class="pulse${k ? ' k' : ''}" r="3.5"><animateMotion dur="2.2s" begin="-${(i * 2.2 / Math.max(1, k)).toFixed(2)}s" repeatCount="indefinite" calcMode="spline" keyPoints="0;1" keyTimes="0;1" keySplines=".45 0 .55 1"><mpath href="#flowPath2"/></animateMotion></circle>`).join('');
+  $('tflow').innerHTML = `<svg class="flow" viewBox="0 0 340 150" role="img" aria-label="${n} candidates, threshold ${T.toFixed(2)}, ${k} kept">
+    <defs><linearGradient id="gEdge2" x1="0" x2="1"><stop offset="0" stop-color="#8EA8FF"/><stop offset=".5" stop-color="#F2B544"/><stop offset="1" stop-color="#4FD18B"/></linearGradient></defs>
+    <path class="edge glow" d="${path}" style="stroke:url(#gEdge2)"/><path class="edge" d="${path}" id="flowPath2" style="stroke:url(#gEdge2)"/>
+    ${nodes}${pulses}</svg>`;
+}
+function renderPipe(d) {
+  if (!d.timings) return;
+  const t = d.timings, sum = (t.decode + t.inference + t.postprocess) || 1, dev = S.health && S.health.gpu ? S.health.gpu.replace('NVIDIA ', '') : 'CPU';
+  const pps = 1000 / Math.max(1, d.ms);
+  const st = [
+    { n: 'Decode', ms: t.decode, c: '#8EA8FF', x: 46 },
+    { n: 'YOLO26', ms: t.inference, c: '#F2B544', x: 170 },
+    { n: 'Map boxes', ms: t.postprocess, c: '#4FD18B', x: 294 }];
+  const nodes = st.map(o => {
+    const share = o.ms / sum, r = 15 + Math.sqrt(share) * 16, C = 2 * Math.PI * (r + 7);
+    return `<g class="node" style="color:${o.c}">
+      <circle class="halo" cx="${o.x}" cy="52" r="${r + 7}"/>
+      <circle class="arc" cx="${o.x}" cy="52" r="${r + 7}" stroke="${o.c}" stroke-dasharray="${C * share} ${C}" transform="rotate(-90 ${o.x} 52)"/>
+      <circle class="core" cx="${o.x}" cy="52" r="${Math.max(5, r * .32)}" fill="${o.c}"/>
+      <text class="ms" x="${o.x}" y="${52 + r + 30}">${fmtMs(o.ms)}</text>
+      <text class="nm" x="${o.x}" y="${52 + r + 46}">${o.n}</text></g>`;
+  }).join('');
+  const path = 'M46 52 C 92 6, 124 98, 170 52 S 248 6, 294 52';
+  $('pipe').innerHTML = `
+    <div class="lat"><strong class="num">${d.ms < 1000 ? Math.round(d.ms) : (d.ms / 1000).toFixed(2)}</strong><span>${d.ms < 1000 ? 'ms' : 's'} end to end</span></div>
+    <div class="lat-sub">About <b>${pps >= 10 ? Math.round(pps) : pps.toFixed(1)} pages per second</b> on ${esc(dev)}</div>
+    <svg class="flow" viewBox="0 0 340 150" role="img" aria-label="Decode ${fmtMs(t.decode)}, inference ${fmtMs(t.inference)}, mapping ${fmtMs(t.postprocess)}">
+      <defs><linearGradient id="gEdge" x1="0" x2="1"><stop offset="0" stop-color="#8EA8FF"/><stop offset=".5" stop-color="#F2B544"/><stop offset="1" stop-color="#4FD18B"/></linearGradient></defs>
+      <path class="edge glow" d="${path}"/><path class="edge" d="${path}" id="flowPath"/>
+      ${nodes}
+      <circle class="pulse" r="3.5">${reduceMotion ? '' : '<animateMotion dur="1.8s" repeatCount="indefinite" keyPoints="0;1" keyTimes="0;1" calcMode="spline" keySplines=".45 0 .55 1"><mpath href="#flowPath"/></animateMotion>'}</circle>
+    </svg>
+    <div class="share">${st.map(o => `<i style="flex:${Math.max(.04, o.ms / sum)};background:${o.c};box-shadow:0 0 10px ${o.c}66"></i>`).join('')}</div>
+    <div class="legend">${st.map(o => `<div><span style="background:${o.c}"></span>${o.n}<b class="num">${Math.round(o.ms / sum * 100)}%</b></div>`).join('')}</div>`;
+}
+function hot(i) { S.hot = i; document.querySelectorAll('#ov g.det').forEach(g => g.classList.toggle('hot', +g.dataset.k === i)); document.querySelectorAll('#dets li').forEach((li, k) => li.classList.toggle('hot', k === i)); }
+function centerOn(b) {
+  const s = Math.max(S.scale, Math.min(3, (cv.clientWidth * .5) / (b[2] - b[0])));
+  S.scale = s; S.tx = cv.clientWidth / 2 - ((b[0] + b[2]) / 2) * s; S.ty = cv.clientHeight / 2 - ((b[1] + b[3]) / 2) * s;
+  $('stagewrap').style.transition = 'transform .45s cubic-bezier(.2,.8,.2,1)'; applyT(); setTimeout(() => $('stagewrap').style.transition = '', 500);
+}
+
+/* ---------------- controls ---------------- */
+renderSpectrum({ detections: [] });
+function setThr(v) {
+  S.thr = Math.round(Math.min(1, Math.max(.1, v)) * 100) / 100;
+  $('thr').value = S.thr; $('thrOut').textContent = S.thr.toFixed(2);
+  if (S.cur >= 0) { renderOverlay(); renderHud(); renderSession(); }
+}
+$('thr').oninput = e => setThr(+e.target.value);
+(function dragChart() {
+  const svg = $('taSvg'); let on = false;
+  const val = e => { const r = svg.getBoundingClientRect(), sx = 348 / r.width, x = (e.clientX - r.left) * sx; return .1 + (x - 26) / (348 - 26 - 12) * .9; };
+  svg.addEventListener('pointerdown', e => { on = true; svg.setPointerCapture(e.pointerId); setThr(val(e)); $('thr').focus({ preventScroll: true }); });
+  svg.addEventListener('pointermove', e => { if (on) setThr(val(e)); });
+  svg.addEventListener('pointerup', () => on = false);
+})();
+document.querySelectorAll('.seg-ctrl button').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.seg-ctrl button').forEach(x => x.setAttribute('aria-selected', x === t));
+  ['dets', 'pipe', 'json'].forEach(n => $('p-' + n).hidden = n !== t.dataset.tab);
+});
+function renderSession() {
+  const th = $('thumbs'); th.innerHTML = '';
+  S.runs.forEach((d, i) => {
+    const b = document.createElement('button'); b.className = 'thumb'; b.title = d.filename;
+    b.style.backgroundImage = `url(${d.pages[0].image})`; b.setAttribute('aria-current', i === S.cur);
+    b.innerHTML = `<b class="num">${d.pages.reduce((n, p) => n + shown(p).length, 0)}</b>`;
+    b.onclick = () => { S.cur = i; S.page = 0; renderSession(); renderAll(true); };
+    th.appendChild(b);
+  });
+}
+$('copyJson').onclick = () => navigator.clipboard.writeText($('json').textContent).then(() => { $('copyJson').textContent = 'Copied'; setTimeout(() => $('copyJson').textContent = 'Copy', 1200); });
+$('dlJson').onclick = () => save(new Blob([$('json').textContent], { type: 'application/json' }), base() + '_signatures.json');
+$('dlPng').onclick = () => {
+  const p = pg(), img = $('img'), c = document.createElement('canvas'); c.width = p.width; c.height = p.height;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0); const fs = Math.max(12, p.width / 70);
+  shown(p).sort((a, b) => b.confidence - a.confidence).forEach((d, i) => {
+    const [x1, y1, x2, y2] = d.box; x.lineWidth = Math.max(2, p.width / 450); x.strokeStyle = '#F2B544'; x.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const label = `${i + 1}  ${Math.round(d.confidence * 100)}%`; x.font = `700 ${fs}px Segoe UI, sans-serif`;
+    const tw = x.measureText(label).width + fs * .9; x.fillStyle = '#F2B544'; x.fillRect(x1, y1 - fs * 1.55, tw, fs * 1.45);
+    x.fillStyle = '#1A1405'; x.textBaseline = 'middle'; x.fillText(label, x1 + fs * .45, y1 - fs * .82);
+  });
+  c.toBlob(b => save(b, base() + `_p${S.page + 1}_marked.png`));
+};
+const base = () => run_().filename.replace(/\.[^.]+$/, '');
+function save(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+
+$('helpBtn').onclick = () => { const h = $('help'); h.classList.toggle('show'); $('helpBtn').setAttribute('aria-expanded', h.classList.contains('show')); };
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'o') pick(); else if (k === '?') $('helpBtn').click(); else if (k === 'escape') $('help').classList.remove('show');
+  if (S.cur < 0) return;
+  if (k === '0') fit(); else if (k === '+' || k === '=') zoomAt(1.25); else if (k === '-') zoomAt(.8);
+  else if (k === 'b') $('tBoxes').click(); else if (k === 'f') $('tFocus').click();
+  else if (k === 'arrowright' && S.page < run_().pages.length - 1) { S.page++; renderAll(true); }
+  else if (k === 'arrowleft' && S.page > 0) { S.page--; renderAll(true); }
+});
+
+/* ---------------- helpers ---------------- */
+function brackets(x1, y1, x2, y2, W) {
+  const pad = Math.max(3, W / 300), a = x1 - pad, b = y1 - pad, c = x2 + pad, d = y2 + pad, L = Math.max(8, Math.min(c - a, d - b) * .32);
+  return `M${a},${b + L}V${b}H${a + L} M${c - L},${b}H${c}V${b + L} M${c},${d - L}V${d}H${c - L} M${a + L},${d}H${a}V${d - L}`;
+}
+function countUp(el, to, fmt = v => Math.round(v), dur = 800) {
+  if (reduceMotion) { el.innerHTML = fmt(to); return; }
+  const t0 = performance.now();
+  (function step(t) { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.innerHTML = fmt(to * e); if (k < 1) requestAnimationFrame(step); })(t0);
+}
+let tickT = [];
+function ticker(on) {
+  tickT.forEach(clearTimeout); tickT = [];
+  const items = [...document.querySelectorAll('#ticker li')]; items.forEach(li => li.className = '');
+  if (!on) return;
+  [0, 450, 1100].forEach((ms, i) => tickT.push(setTimeout(() => items.forEach((li, j) => li.className = j < i ? 'done' : j === i ? 'on' : ''), ms)));
+}
+function hl(json) {
+  return esc(json).replace(/(&quot;(?:[^&]|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|([{}\[\],])/g,
+    (m, str, colon, bool, num, punct) => str ? (colon ? `<span class="j-k">${str}</span><span class="j-p">${colon}</span>` : `<span class="j-s">${str}</span>`)
+      : bool ? `<span class="j-b">${bool}</span>` : num ? `<span class="j-n">${num}</span>` : `<span class="j-p">${punct}</span>`);
+}
+function fmtMs(ms) { return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`; }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+let tt; function toast(m) { const t = $('toast'); t.textContent = m; t.classList.toggle('show', !!m); clearTimeout(tt); if (m) tt = setTimeout(() => t.classList.remove('show'), 6000); }
+
+/* ---------------- verify / compare + ink pad ---------------- */
+const VC = { mode: 'verify', slots: { A: { src: 'file', file: null }, B: { src: 'file', file: null } }, pads: {} };
+const vc = $('vc');
+const VC_MODES = {
+  verify: { A: ['Document', 'The page to search', false], B: ['Reference signature', 'Sign it or upload it', true],
+            help: 'Finds every signature on the document and compares each one with the reference. Upload the reference or sign it on the ink pad.' },
+  compare: { A: ['Signature A', '', true], B: ['Signature B', '', true],
+             help: 'Compares two signatures and says whether they look like the same person. Upload either one or sign it on the ink pad.' } };
+function makePad(canvas) {
+  const g = canvas.getContext('2d'); let strokes = [], cur = null, pen = 4;
+  const pos = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height]; };
+  const paint = () => {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+    g.strokeStyle = '#D5DAE3'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(30, canvas.height * .78); g.lineTo(canvas.width - 30, canvas.height * .78); g.stroke();
+    g.strokeStyle = '#0B1B3A'; g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const st of strokes) { g.lineWidth = st.w; g.beginPath(); const p = st.p; g.moveTo(p[0][0], p[0][1]);
+      for (let k = 1; k < p.length - 1; k++) g.quadraticCurveTo(p[k][0], p[k][1], (p[k][0] + p[k + 1][0]) / 2, (p[k][1] + p[k + 1][1]) / 2);
+      const l = p[p.length - 1]; g.lineTo(l[0], l[1]); g.stroke(); }
+  };
+  canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); cur = { w: pen * (e.pointerType === 'pen' && e.pressure ? .6 + e.pressure : 1), p: [pos(e)] }; strokes.push(cur); paint(); };
+  canvas.onpointermove = e => { if (!cur) return; cur.p.push(pos(e)); paint(); };
+  canvas.onpointerup = canvas.onpointercancel = () => { cur = null; vcCheck(); };
+  paint();
+  return { clear() { strokes = []; paint(); vcCheck(); }, undo() { strokes.pop(); paint(); vcCheck(); }, setPen(v) { pen = +v; }, has: () => strokes.length > 0,
+    toFile(name) {
+      let x1 = 1e9, y1 = 1e9, x2 = 0, y2 = 0; strokes.forEach(st => st.p.forEach(([x, y]) => { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); }));
+      const m = 20; x1 = Math.max(0, x1 - m); y1 = Math.max(0, y1 - m); x2 = Math.min(canvas.width, x2 + m); y2 = Math.min(canvas.height, y2 + m);
+      const t = document.createElement('canvas'); t.width = canvas.width; t.height = canvas.height; const tg = t.getContext('2d');
+      tg.fillStyle = '#fff'; tg.fillRect(0, 0, t.width, t.height); tg.strokeStyle = '#0B1B3A'; tg.lineCap = 'round'; tg.lineJoin = 'round';
+      for (const st of strokes) { tg.lineWidth = st.w; tg.beginPath(); st.p.forEach(([x, y], k) => k ? tg.lineTo(x, y) : tg.moveTo(x, y)); tg.stroke(); }
+      const c = document.createElement('canvas'); c.width = x2 - x1; c.height = y2 - y1; c.getContext('2d').drawImage(t, x1, y1, c.width, c.height, 0, 0, c.width, c.height);
+      return new Promise(res => c.toBlob(b => res(new File([b], name, { type: 'image/png' })), 'image/png'));
+    } };
+}
+function vcBuild(only) {
+  (only ? [only] : ['A', 'B']).forEach(k => {
+    const el = $('slot' + k), sl = VC.slots[k], conf = VC_MODES[VC.mode][k], canDraw = conf[2];
+    if (!canDraw) sl.src = 'file';
+    el.innerHTML = `<header><b>${conf[0]}</b>${canDraw ? `<div class="vc-src"><button data-s="file" aria-pressed="${sl.src === 'file'}">Upload</button><button data-s="draw" aria-pressed="${sl.src === 'draw'}">Ink pad</button></div>` : ''}</header>
+      <label class="vc-drop" id="drop${k}" ${sl.src === 'draw' ? 'hidden' : ''}><input type="file" class="sr-only" accept="${VC.mode === 'verify' && k === 'A' ? 'image/jpeg,image/png,image/bmp,image/tiff,application/pdf' : 'image/jpeg,image/png,image/bmp,image/tiff'}">
+        <div id="prev${k}"></div></label>
+      <div class="vc-pad" id="padbox${k}" ${sl.src === 'draw' ? '' : 'hidden'}><canvas width="900" height="450" aria-label="Ink pad ${conf[0]}"></canvas>
+        <div class="tools"><button data-a="clear">Clear</button><button data-a="undo">Undo</button><label>Pen <input type="range" min="2" max="10" value="4"></label><span>Sign above the line</span></div></div>`;
+    VC.pads[k] = makePad(el.querySelector('canvas'));
+    el.querySelectorAll('.vc-src button').forEach(b => b.onclick = () => { sl.src = b.dataset.s; vcBuild(k); vcCheck(); });
+    el.querySelector('[data-a=clear]').onclick = () => VC.pads[k].clear();
+    el.querySelector('[data-a=undo]').onclick = () => VC.pads[k].undo();
+    el.querySelector('input[type=range]').oninput = e => VC.pads[k].setPen(e.target.value);
+    const drop = $('drop' + k), inp = drop.querySelector('input');
+    const take = f => { if (f) { sl.file = f; vcPreview(k); vcCheck(); } };
+    inp.onchange = () => { take(inp.files[0]); inp.value = ''; };
+    drop.ondragover = e => { e.preventDefault(); e.stopPropagation(); drop.classList.add('over'); }; drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = e => { e.preventDefault(); e.stopPropagation(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); };
+    vcPreview(k);
+  });
+}
+function vcPreview(k) {
+  const sl = VC.slots[k], box = $('prev' + k); if (!box) return;
+  const f = sl.file;
+  if (!f) { box.innerHTML = `<span>Click or drop a file here</span>`; return; }
+  const img = f.type.startsWith('image/') ? `<img src="${URL.createObjectURL(f)}" alt="">` : `<div style="width:96px;height:120px;display:grid;place-items:center;background:#fff;color:#334;border-radius:6px;font-weight:700">PDF</div>`;
+  box.innerHTML = `<div style="display:flex;gap:12px;align-items:center">${img}<div><b>${esc(f.name)}</b>${Math.round(f.size / 1024)} KB</div></div>`;
+}
+const vcReady = k => VC.slots[k].src === 'draw' ? VC.pads[k] && VC.pads[k].has() : !!VC.slots[k].file;
+function vcCheck() { $('vcRun').disabled = !(vcReady('A') && vcReady('B')); }
+function vcMode(m) {
+  VC.mode = m; $('vcTabV').setAttribute('aria-selected', m === 'verify'); $('vcTabC').setAttribute('aria-selected', m === 'compare');
+  $('vcHelp').textContent = VC_MODES[m].help; $('vcOut').innerHTML = ''; $('vcStatus').textContent = '';
+  if (m === 'verify' && !VC.slots.A.file && S.file) VC.slots.A.file = S.file;
+  vcBuild(); vcCheck();
+}
+$('vcBtn').onclick = () => { vc.hidden = false; vcMode(VC.mode); };
+$('vcClose').onclick = () => { vc.hidden = true; };
+vc.onclick = e => { if (e.target === vc) vc.hidden = true; };
+$('vcTabV').onclick = () => vcMode('verify'); $('vcTabC').onclick = () => vcMode('compare');
+document.addEventListener('keydown', e => { if (!vc.hidden) { if (e.key === 'Escape') vc.hidden = true; e.stopPropagation(); } }, true);
+
+$('vcRun').onclick = async () => {
+  const m = VC.mode, fd = new FormData(), t0 = performance.now(), st = txt => $('vcStatus').textContent = txt;
+  $('vcRun').disabled = true; $('vcOut').innerHTML = '';
+  try {
+    const fa = VC.slots.A.src === 'draw' ? await VC.pads.A.toFile(m === 'verify' ? 'document.png' : 'signature_a.png') : VC.slots.A.file;
+    const fb = VC.slots.B.src === 'draw' ? await VC.pads.B.toFile(m === 'verify' ? 'reference.png' : 'signature_b.png') : VC.slots.B.file;
+    let url;
+    if (m === 'verify') { fd.append('document', fa); fd.append('reference', fb); url = '/v1/verify?threshold=' + S.thr; }
+    else { fd.append('signature_a', fa); fd.append('signature_b', fb); url = '/v1/similarity'; }
+    st('Uploading…');
+    const r = await fetch(url, { method: 'POST', body: fd }), j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    st('Queued on SQS…');
+    let res; for (;;) {
+      await new Promise(z => setTimeout(z, 600)); res = await (await fetch('/v1/jobs/' + j.job_id)).json();
+      if (res.status === 'done' || res.status === 'failed') break;
+      st(`${res.status === 'running' ? 'Worker is processing' : 'Waiting in queue'} · ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    }
+    if (res.status === 'failed') throw new Error(res.error || 'The job failed.');
+    const total = (performance.now() - t0) / 1000;
+    st(`Done in ${total.toFixed(1)} s end to end · model time ${(res.result.ms / 1000).toFixed(1)} s`);
+    vcShow(m, res.result, fa, fb);
+  } catch (err) { st('Error: ' + err.message); } finally { vcCheck(); }
+};
+function vcBar(v, thr, ok) { return `<div class="vc-bar" title="white line = match threshold"><i style="width:${Math.max(0, Math.min(1, v)) * 100}%;background:${ok ? 'var(--ok)' : 'var(--bad)'}"></i><u style="left:${thr * 100}%"></u></div>`; }
+function vcShow(m, r, fa, fb) {
+  const out = $('vcOut'), thr = r.threshold ?? .85;
+  if (m === 'compare') {
+    out.innerHTML = `<div class="vc-verdict ${r.match ? 'ok' : 'no'}">${r.match ? '✓ Same person' : '✗ Different person'} · similarity ${r.score.toFixed(3)}</div>
+      <div class="vc-pair"><img src="${URL.createObjectURL(fa)}" alt="Signature A"><img src="${URL.createObjectURL(fb)}" alt="Signature B"></div>${vcBar(r.score, thr, r.match)}`;
+    return;
+  }
+  const dets = r.pages.flatMap((p, pi) => p.detections.map((d, di) => ({ ...d, pi, di }))), b = r.best_match;
+  const head = b ? `<div class="vc-verdict ${b.match ? 'ok' : 'no'}">${b.match ? '✓ Reference signature found on the document' : '✗ No signature matches the reference'} · best similarity ${b.similarity.toFixed(3)}</div>`
+                 : `<div class="vc-verdict no">No signature found on the document</div>`;
+  out.innerHTML = head + `<div class="vc-grid">${dets.map((d, i) => `<div class="vc-det">${d.crop ? `<img src="${d.crop}" alt="">` : ''}
+    <div class="r"><b>Signature ${i + 1}${r.pages.length > 1 ? ` · page ${d.pi + 1}` : ''}</b><b style="color:${d.match ? 'var(--ok)' : 'var(--bad)'}">${d.match ? 'match' : 'no match'}</b></div>
+    <div class="r"><span>Detection</span><b>${d.confidence.toFixed(2)}</b></div><div class="r"><span>Similarity</span><b>${d.similarity.toFixed(3)}</b></div>${vcBar(d.similarity, thr, d.match)}</div>`).join('')}</div>`;
+}
+</script>
+</body>
+</html>

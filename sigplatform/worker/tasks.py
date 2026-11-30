@@ -9,8 +9,12 @@ import time
 from ..config import settings
 from ..ml.imaging import crop, load_pages
 from ..ml.models import cosine, models
+from ..observability import logfire, setup as setup_monitoring, span
 from ..queue import celery_app
 from ..storage import get_storage
+
+if setup_monitoring("signature-worker"):
+    logfire.instrument_celery()      # every task: name, duration, success/failure
 
 
 def _jpeg_b64(img, side=320):
@@ -22,10 +26,12 @@ def _jpeg_b64(img, side=320):
 
 
 def _detect_pages(pages, threshold):
-    version, det = models.get("detector")
+    with span("load detector"):
+        version, det = models.get("detector")
     out = []
     for page in pages:
-        dets = det(page, threshold)
+        with span("detect page", width=page.width, height=page.height):
+            dets = det(page, threshold)
         out.append({"width": page.width, "height": page.height,
                     "detections": [{"box": [round(v, 1) for v in d[:4]], "confidence": round(d[4], 4)}
                                    for d in dets]})
@@ -57,7 +63,8 @@ def similarity(sig_a_key, sig_b_key):
     a = Image.open(io.BytesIO(_read_and_delete(sig_a_key))).convert("RGB")
     b = Image.open(io.BytesIO(_read_and_delete(sig_b_key))).convert("RGB")
     version, emb = models.get("similarity")
-    ea, eb = emb.embed([a, b])
+    with span("embed signatures", n=2):
+        ea, eb = emb.embed([a, b])
     score = cosine(ea, eb)
     thr = float(models.tags.get("similarity", {}).get("match_threshold", settings.match_threshold))
     return {"type": "similarity", "model_version": version or "dinov2-zero-shot",
@@ -84,7 +91,8 @@ def verify(doc_key, reference_key, threshold=None):
     thr = float(models.tags.get("similarity", {}).get("match_threshold", settings.match_threshold))
     best = None
     if crops:
-        vecs = emb.embed([ref] + crops)
+        with span("embed signatures", n=len(crops) + 1):
+            vecs = emb.embed([ref] + crops)
         for (pi, di), c, v in zip(where, crops, vecs[1:]):
             s = round(cosine(vecs[0], v), 4)
             d = result[pi]["detections"][di]
